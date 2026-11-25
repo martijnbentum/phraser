@@ -9,6 +9,8 @@ phrase (crash between the two writes) is reused.
 TextGrid labels are MAUS SAMPA. relabel_textgrid maps the MAU, MAS and
 KAN-MAU tiers to IPA with phone_mapper.maus before the segments are built,
 because the builder assigns onset/nucleus/coda from the labels it reads.
+Words MAUS marks as non-words (<...>, e.g. a hashtag, aligned to a pause)
+are blanked in ORT-MAU and KAN-MAU, so the builder skips them.
 For Dutch, dutch_syllables then replaces invalid MAUS syllables with
 dutch_syllabifier's grouping; the load report counts the outcomes.
 
@@ -32,7 +34,10 @@ from . import dutch_syllables
 from . import prepare_common_voice_import as prepare_module
 
 DATASET = prepare_module.DATASET
-DEFAULT_CHUNK_SIZE = 2000
+# One LMDB commit per chunk; a commit rewrites pages across the whole index,
+# so larger chunks load a big store much faster (2.7x for 10000 vs 2000 on a
+# 60k-clip store).
+DEFAULT_CHUNK_SIZE = 10000
 # MAS pause label: the builder skips syllables with this mark, so it stays.
 MAS_PAUSE = '<p:>'
 
@@ -40,10 +45,13 @@ MAS_PAUSE = '<p:>'
 def relabel_textgrid(tg, iso):
     '''Map the MAU, MAS and KAN-MAU labels of a loaded TextGrid from MAUS
     SAMPA to IPA in place. MAS and KAN-MAU hold space-separated symbols;
-    empty labels and the MAS pause stay. An unmapped symbol raises
-    ValueError.'''
+    empty labels and the MAS pause stay. Non-word marks (<...>) in ORT-MAU
+    and KAN-MAU become empty. An unmapped symbol raises ValueError.'''
     mapping = maus_sampa_to_ipa[iso]
     tiers = dict(zip(tg.getNames(), tg.tiers))
+    for name in ('ORT-MAU', 'KAN-MAU'):
+        for interval in tiers[name]:
+            if _is_non_word(interval.mark): interval.mark = ''
     for interval in tiers['MAU']:
         interval.mark = _map_symbol(mapping, interval.mark)
     for name in ('MAS', 'KAN-MAU'):
@@ -52,6 +60,10 @@ def relabel_textgrid(tg, iso):
             symbols = interval.mark.split()
             interval.mark = ' '.join(_map_symbol(mapping, s) for s in symbols)
     return tg
+
+
+def _is_non_word(mark):
+    return mark.startswith('<') and mark.endswith('>')
 
 
 def _map_symbol(mapping, symbol):

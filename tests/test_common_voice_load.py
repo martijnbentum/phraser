@@ -14,6 +14,7 @@ from phraser.corpora.common_voice import load_common_voice_to_db as m
 NLD = [(0, .2, '', '', '<p:>', ['<p:>']),
     (.2, .5, 'dat', 'd A t', 'd A t', ['d', 'A', 't']),
     (.5, .7, '', '', '<p:>', ['<p:>'])]
+NON_WORD = [(.5, .7, '<#tag_x.>', '<#tag_x.>', '<p:>', ['<p:>'])]
 ENG = [(0, .2, '', '', '<p:>', ['<p:>']),
     (.2, .5, 'her', 'h @`', 'h @`', ['h', '@`'])]
 
@@ -74,6 +75,12 @@ class TestRelabel(unittest.TestCase):
         self.assertEqual(tiers['KAN-MAU'], ['', 'd ɑ t', ''])
         self.assertEqual(tiers['ORT-MAU'], ['', 'dat', ''])
 
+    def test_non_word_is_blanked(self):
+        tiers = self.load(NLD[:2] + NON_WORD)
+        self.assertEqual(tiers['ORT-MAU'][-2:], ['dat', ''])
+        self.assertEqual(tiers['KAN-MAU'][-2:], ['d ɑ t', ''])
+        self.assertEqual(tiers['MAU'][-1], '(...)')
+
     def test_unknown_symbol_raises(self):
         with self.assertRaises(ValueError):
             self.load([(0, .3, 'x', 'Q9', 'Q9', ['Q9'])])
@@ -110,6 +117,12 @@ class TestLoad(unittest.TestCase):
         self.assertEqual(audio.language, 'nld')
         self.assertEqual(sorted(a.filename for a in speaker.audios),
             sorted(a['filename'] for a in data['audios']))
+
+    def test_non_word_is_skipped(self):
+        data = prepared(self.folder, 'nld', [('c1', NLD[:2] + NON_WORD)])
+        report = self.load(data, 'nld')
+        self.assertEqual((report['n_loaded'], report['errors']), (1, []))
+        self.assertEqual([w.label for w in self.store.words.all()], ['dat'])
 
     def test_language_table_used(self):
         '''ɚ is a vowel only in the English table.'''
