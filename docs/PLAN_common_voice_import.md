@@ -284,6 +284,17 @@ and BAS `maus_<language>_phoneme_map.txt` files.
    whose audio has a phrase and reuse an audio saved without one; clips
    that fail are reported, their audio not saved. Still to do: pilot on
    the real Dutch data and the size estimate.
+   Dutch syllables (decided 2026-11-25): `dutch_syllables.check_and_correct`
+   judges each word's MAUS syllables with dutch_syllabifier and replaces
+   the word's MAS only when one is invalid (illegal onset, no nucleus);
+   otherwise MAUS's split is kept (better at compound seams). On 3,000
+   clips: 93.2% valid, 4.0% corrected, 2.8% kept because the syllabifier
+   cannot regroup (1.9% no vowel, e.g. de -> d; 0.5% `ui`, fixed by the
+   phone_mapper maus.nld alignment, ui -> œy; 0.4% `ɲ`, added to
+   dutch_syllabifier 0.1.32). Counts go into the load report.
+   The Dutch load waits for the phone_mapper maus.nld alignment
+   (w -> ʋ, i u y -> iː uː yː, ui -> œy; phone_mapper
+   NOTES/notation_alignment_plan.md).
 7. Remaining languages.
 
 ## Open points

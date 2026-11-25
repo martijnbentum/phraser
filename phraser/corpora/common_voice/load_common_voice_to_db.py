@@ -9,6 +9,8 @@ phrase (crash between the two writes) is reused.
 TextGrid labels are MAUS SAMPA. relabel_textgrid maps the MAU, MAS and
 KAN-MAU tiers to IPA with phone_mapper.maus before the segments are built,
 because the builder assigns onset/nucleus/coda from the labels it reads.
+For Dutch, dutch_syllables then replaces invalid MAUS syllables with
+dutch_syllabifier's grouping; the load report counts the outcomes.
 
 estimate_store_size(iso) loads a small selection into a temporary store and
 extrapolates bytes and time per clip to the whole language.
@@ -16,6 +18,7 @@ extrapolates bytes and time per clip to the whole language.
 import shutil
 import tempfile
 import time
+from collections import Counter
 
 from phone_mapper.maus import maus_sampa_to_ipa
 
@@ -25,6 +28,7 @@ from phraser import Store
 from phraser.storage import key_helper
 from phraser.textgrids import textgrid_to_segments
 
+from . import dutch_syllables
 from . import prepare_common_voice_import as prepare_module
 
 DATASET = prepare_module.DATASET
@@ -88,16 +92,22 @@ def has_phrase(audio, store):
         None) is not None
 
 
-def build_clip(clip, audio, speaker, iso, store):
-    '''Return the staged segment items for one clip.'''
+def build_clip(clip, audio, speaker, iso, store, syllable_counts=None):
+    '''Return the staged segment items for one clip. For Dutch, invalid
+    MAUS syllables are corrected first; outcomes are added to
+    syllable_counts (a Counter) when given.'''
     filename = clip['textgrid_filename']
     tg = relabel_textgrid(textgrid_to_segments.load_textgrid(filename), iso)
+    if iso == 'nld':
+        counts = dutch_syllables.check_and_correct(tg)
+        if syllable_counts is not None: syllable_counts.update(counts)
     return textgrid_to_segments.textgrid_filename_to_database_objects(
         filename, audio=audio, speaker=speaker, multiple_speakers=False,
         store=store, textgrid=tg)
 
 
-def load_chunk(clips, audio_infos, speakers, audios, iso, store):
+def load_chunk(clips, audio_infos, speakers, audios, iso, store,
+    syllable_counts=None):
     '''Build and save one chunk; return (n_loaded, n_skipped, errors).
     audios ({filename: Audio}) is updated with the new audios.'''
     new_audios, links, items, errors, n_skipped = [], [], [], [], 0
@@ -109,7 +119,8 @@ def load_chunk(clips, audio_infos, speakers, audios, iso, store):
         is_new = audio is None
         if is_new: audio = models.Audio(**info, save=False, store=store)
         speaker = speakers[clip['client_id']]
-        try: clip_items = build_clip(clip, audio, speaker, iso, store)
+        counts = Counter()
+        try: clip_items = build_clip(clip, audio, speaker, iso, store, counts)
         except (ValueError, KeyError, OSError) as e:
             errors.append({'stem': clip['stem'], 'error': repr(e)})
             continue
@@ -118,6 +129,7 @@ def load_chunk(clips, audio_infos, speakers, audios, iso, store):
             audios[audio.filename] = audio
         links.append(key_helper.speaker_audio_link(speaker, audio))
         items.extend(clip_items)
+        if syllable_counts is not None: syllable_counts.update(counts)
     store.save_many(new_audios)
     if links: store.DB.write_many_speaker_audio_links(links)
     store.save_many(items)
@@ -132,9 +144,11 @@ def load_prepared(prepared, iso, store, chunk_size=DEFAULT_CHUNK_SIZE):
     audios = existing_audios(store)
     clips, audio_infos = prepared['clips'], prepared['audios']
     n_loaded, n_skipped, errors = 0, 0, []
+    syllable_counts = Counter()
     for i in range(0, len(clips), chunk_size):
         loaded, skipped, chunk_errors = load_chunk(clips[i:i + chunk_size],
-            audio_infos[i:i + chunk_size], speakers, audios, iso, store)
+            audio_infos[i:i + chunk_size], speakers, audios, iso, store,
+            syllable_counts)
         n_loaded += loaded
         n_skipped += skipped
         errors.extend(chunk_errors)
@@ -145,7 +159,8 @@ def load_prepared(prepared, iso, store, chunk_size=DEFAULT_CHUNK_SIZE):
             flush=True)
     store.refresh_query_roots()
     return {'iso': iso, 'n_loaded': n_loaded, 'n_skipped': n_skipped,
-        'errors': errors, 'seconds': time.time() - start}
+        'errors': errors, 'syllable_check': dict(syllable_counts),
+        'seconds': time.time() - start}
 
 
 def load_common_voice(iso, store=None, max_clips=None, max_per_speaker=None,

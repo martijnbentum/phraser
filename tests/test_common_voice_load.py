@@ -146,5 +146,92 @@ class TestLoad(unittest.TestCase):
         self.assertEqual(len(list(self.store.audios.all())), 1)
 
 
+
+def write_syllabified(path, words):
+    '''words: (start, end, ort, [syllable, ...]) with syllables as lists of
+    MAUS phones; phones get equal time, MAS one interval per syllable.'''
+    end = words[-1][1]
+    tiers = {n: IntervalTier(n, 0, end) for n in
+        ('ORT-MAU', 'KAN-MAU', 'KAS-MAU', 'MAU', 'MAS')}
+    for start, stop, ort, syllables in words:
+        phones = [p for s in syllables for p in s]
+        kan = ' '.join(phones)
+        for name, mark in (('ORT-MAU', ort), ('KAN-MAU', kan),
+                ('KAS-MAU', kan)):
+            tiers[name].add(start, stop, mark)
+        step = (stop - start) / len(phones)
+        i = 0
+        for syllable in syllables:
+            s0 = round(start + i * step, 6)
+            for phone in syllable:
+                tiers['MAU'].add(round(start + i * step, 6),
+                    round(start + (i + 1) * step, 6), phone)
+                i += 1
+            tiers['MAS'].add(s0, round(start + i * step, 6),
+                ' '.join(syllable))
+    tg = TextGrid(maxTime=end)
+    for tier in tiers.values(): tg.append(tier)
+    with open(path, 'w') as f: tg.write(f)
+
+
+class TestDutchSyllables(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def check(self, words):
+        from phraser.corpora.common_voice import dutch_syllables
+        path = self.folder / 'x.TextGrid'
+        write_syllabified(path, words)
+        tg = m.relabel_textgrid(TextGrid.fromFile(str(path)), 'nld')
+        counts = dutch_syllables.check_and_correct(tg)
+        mas = [i.mark for i in dict(zip(tg.getNames(), tg.tiers))['MAS']]
+        return mas, counts
+
+    def test_invalid_onset_corrected(self):
+        mas, counts = self.check([(0, .5, 'mopje',
+            [['m', 'O'], ['p', 'j', '@']])])
+        self.assertEqual(mas, ['m ɔ p', 'j ə'])
+        self.assertEqual(counts, {'corrected': 1})
+
+    def test_valid_split_kept(self):
+        '''n ə s . x ɪ p is legal, so MAUS's compound split stays even
+        though maximal onset would give n ə . s x ɪ p.'''
+        mas, counts = self.check([(0, .5, 'nesschip',
+            [['n', '@', 's'], ['x', 'I', 'p']])])
+        self.assertEqual(mas, ['n ə s', 'x ɪ p'])
+        self.assertEqual(counts, {'valid': 1})
+
+    def test_no_vowel_kept(self):
+        mas, counts = self.check([(0, .2, 'de', [['d']])])
+        self.assertEqual(mas, ['d'])
+        self.assertEqual(list(counts), ['kept: phone sequence has no vowel '
+            'nucleus'])
+
+    def test_load_reports_counts_and_positions(self):
+        path = self.folder / 'c1.TextGrid'
+        write_syllabified(path, [(0, .5, 'mopje',
+            [['m', 'O'], ['p', 'j', '@']])])
+        data = prepared(self.folder, 'nld', [])
+        data['audios'] = [{'filename': str(self.folder / 'c1.flac'),
+            'sample_rate': 16000, 'n_channels': 1, 'duration': 500,
+            'dataset': 'common_voice', 'language': 'nld', 'dialect': ''}]
+        data['clips'] = [{'stem': 'c1', 'client_id': 'spk', 'sentence': '',
+            'audio_filename': str(self.folder / 'c1.flac'),
+            'textgrid_filename': str(path)}]
+        with redirect_stdout(io.StringIO()):
+            store = Store(path=self.folder / 'lmdb')
+            report = m.load_prepared(data, 'nld', store)
+        self.assertEqual(report['syllable_check'], {'corrected': 1})
+        syllables = sorted(s.label for s in store.syllables.all())
+        self.assertEqual(syllables, ['j ə', 'm ɔ p'])
+        positions = {p.label: p.position for p in store.phones.all()}
+        self.assertEqual(positions['p'], 'coda')
+        self.assertEqual(positions['j'], 'onset')
+        with redirect_stdout(io.StringIO()): store.close()
+
+
 if __name__ == '__main__':
     unittest.main()
