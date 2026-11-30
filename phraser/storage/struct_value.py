@@ -2,16 +2,20 @@ import struct
 
 VERSION = 1
 
+_U8 = struct.Struct('>B')
+_U16 = struct.Struct('>H')
+_PREPARED = {}
+
 # ---- class-specific wrappers ----
 
 def pack_instance(instance):
-    f = globals().get(f'pack_{instance.object_type.lower()}')
+    f = PACKERS.get(instance.object_type.lower())
     if f is None:
         raise ValueError(f'Unsupported object type: {instance.object_type}')
     return f(instance)
 
 def unpack_instance(object_type, value_bytes):
-    f = globals().get(f'unpack_{object_type.lower()}')
+    f = UNPACKERS.get(object_type.lower())
     if f is None:
         raise ValueError(f'Unsupported object type: {object_type}')
     return f(value_bytes)
@@ -233,12 +237,12 @@ def _pack_str(text, bits):
     if bits == 8:
         if len(b) > 0xFF:
             raise ValueError('string too long for u8 length prefix')
-        return struct.pack('>B', len(b)) + b
+        return _U8.pack(len(b)) + b
 
     if bits == 16:
         if len(b) > 0xFFFF:
             raise ValueError('string too long for u16 length prefix')
-        return struct.pack('>H', len(b)) + b
+        return _U16.pack(len(b)) + b
 
     raise ValueError('bits must be 8 or 16')
 
@@ -258,7 +262,7 @@ def _unpack_str(buf, pos, bits):
     elif bits == 16:
         if pos + 2 > len(buf):
             raise ValueError('truncated u16 length prefix')
-        (n,) = struct.unpack('>H', buf[pos:pos + 2])
+        (n,) = _U16.unpack_from(buf, pos)
         pos += 2
 
     else:
@@ -269,6 +273,20 @@ def _unpack_str(buf, pos, bits):
         raise ValueError('truncated string payload')
 
     return buf[pos:end].decode('utf-8'), end
+
+
+def _prepared(layout, obj_name):
+    '''Return the prepared (Struct, fixed fields, var fields) of a layout.
+    Prepared once per layout object; the cache entry keeps the layout
+    alive so its id cannot be reused.
+    '''
+    entry = _PREPARED.get(id(layout))
+    if entry is not None and entry[0] is layout: return entry[1]
+    var_fields = tuple(_parse_var_fields(layout['fields'], obj_name))
+    prepared = (struct.Struct(layout['fixed_fmt']),
+        tuple(layout['fixed_fields']), var_fields)
+    _PREPARED[id(layout)] = (layout, prepared)
+    return prepared
 
 
 def _parse_var_fields(fields, obj):
@@ -294,9 +312,7 @@ def _pack_with_layout(layout, fixed, var, obj_name):
     var: dict of variable string values
     obj_name: string used in error messages
     '''
-    fixed_fmt = layout['fixed_fmt']
-    fixed_fields = layout['fixed_fields']
-    var_fields = _parse_var_fields(layout['fields'], obj_name)
+    fixed_struct, fixed_fields, var_fields = _prepared(layout, obj_name)
 
     values = []
     for name in fixed_fields:
@@ -304,7 +320,7 @@ def _pack_with_layout(layout, fixed, var, obj_name):
             raise KeyError(f'{obj_name}: missing fixed field {name}')
         values.append(fixed[name])
 
-    out = struct.pack(fixed_fmt, *values)
+    out = fixed_struct.pack(*values)
 
     for name, bits in var_fields:
         out += _pack_str(var.get(name, ''), bits)
@@ -318,15 +334,13 @@ def _unpack_with_layout(layout, value_bytes, obj_name):
     value_bytes: bytes stored in LMDB
     obj_name: string used in error messages
     '''
-    fixed_fmt = layout['fixed_fmt']
-    fixed_fields = layout['fixed_fields']
-    var_fields = _parse_var_fields(layout['fields'], obj_name)
+    fixed_struct, fixed_fields, var_fields = _prepared(layout, obj_name)
 
-    fixed_len = struct.calcsize(fixed_fmt)
+    fixed_len = fixed_struct.size
     if len(value_bytes) < fixed_len:
         raise ValueError(f'{obj_name}: value too short for fixed header')
 
-    fixed_vals = struct.unpack(fixed_fmt, value_bytes[:fixed_len])
+    fixed_vals = fixed_struct.unpack_from(value_bytes)
     out = dict(zip(fixed_fields, fixed_vals))
 
     pos = fixed_len
@@ -512,4 +526,11 @@ LAYOUTS = {
     'syllable': syllable_layout(),
     'phone': phone_layout(),
 }
-    
+
+PACKERS = {'audio': pack_audio, 'marker': pack_marker,
+    'speaker': pack_speaker, 'phrase': pack_phrase, 'word': pack_word,
+    'syllable': pack_syllable, 'phone': pack_phone}
+
+UNPACKERS = {'audio': unpack_audio, 'marker': unpack_marker,
+    'speaker': unpack_speaker, 'phrase': unpack_phrase, 'word': unpack_word,
+    'syllable': unpack_syllable, 'phone': unpack_phone}

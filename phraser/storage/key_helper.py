@@ -21,6 +21,13 @@ SEGMENT_KEY_LENGTH = struct.calcsize(SEGMENT_FMT)  # 22
 SEGMENT_LEN = SEGMENT_KEY_LENGTH
 TIME_SCAN_LEN = struct.calcsize(TIME_SCAN_FMT)  # 17
 
+SPEAKER_STRUCT = struct.Struct(SPEAKER_FMT)
+AUDIO_STRUCT = struct.Struct(AUDIO_FMT)
+SEGMENT_STRUCT = struct.Struct(SEGMENT_FMT)
+TIME_SCAN_STRUCT = struct.Struct(TIME_SCAN_FMT)
+SPEAKER_AUDIO_STRUCT = struct.Struct(SPEAKER_AUDIO_FMT)
+_U32 = struct.Struct('>I')
+
     
 EMPTY_ID = b'\x00\x00\x00\x00\x00\x00\x00\x00'
 
@@ -63,7 +70,7 @@ def key_to_rank(key):
 def key_to_start(key):
     '''Get start time (offset) from a segment LMDB key.
     '''
-    return struct.unpack_from('>I', key, 10)[0]
+    return _U32.unpack_from(key, 10)[0]
 
 
 
@@ -88,7 +95,7 @@ def make_time_scan_prefix(audio_uuid, child_class_name, time):
     '''
     child_class_rank = CLASS_RANK_MAP[child_class_name]
     audio_rank = CLASS_RANK_MAP['Audio']
-    return struct.pack(TIME_SCAN_FMT, audio_rank, 
+    return TIME_SCAN_STRUCT.pack(audio_rank, 
          audio_uuid, child_class_rank, time)
 
 def make_speaker_scan_prefix(speaker_uuid):
@@ -106,13 +113,13 @@ def speaker_id_to_key(speaker_id):
 
 def pack_speaker_key(speaker_uuid):
     rank = CLASS_RANK_MAP['Speaker']
-    return struct.pack(SPEAKER_FMT, rank, speaker_uuid, rank, rank)
+    return SPEAKER_STRUCT.pack(rank, speaker_uuid, rank, rank)
 
 def speaker_audio_link(speaker, audio):
     return pack_speaker_audio_key(speaker.identifier, audio.identifier)
 
 def pack_speaker_audio_key(speaker_uuid, audio_uuid):
-    return struct.pack(SPEAKER_AUDIO_FMT, speaker_uuid, audio_uuid)
+    return SPEAKER_AUDIO_STRUCT.pack(speaker_uuid, audio_uuid)
 
 def audio_id_to_key(audio_id):
     '''Make LMDB key for an audio.
@@ -122,12 +129,12 @@ def audio_id_to_key(audio_id):
 
 def pack_audio_key(audio_uuid):
     rank = CLASS_RANK_MAP['Audio']
-    return struct.pack(AUDIO_FMT, rank, audio_uuid, rank)
+    return AUDIO_STRUCT.pack(rank, audio_uuid, rank)
 
 def pack_audio_scan_prefix(audio_uuid, child_class_name):
     child_class_rank = CLASS_RANK_MAP[child_class_name]
     audio_rank = CLASS_RANK_MAP['Audio']
-    return struct.pack(AUDIO_FMT, audio_rank, audio_uuid, child_class_rank)
+    return AUDIO_STRUCT.pack(audio_rank, audio_uuid, child_class_rank)
 
 
 def audio_id_segment_id_class_to_key(audio_id, segment_id, object_type, 
@@ -147,7 +154,7 @@ def pack_segment_key(audio_uuid, class_rank, offset, segment_uuid):
 
     audio_rank = CLASS_RANK_MAP['Audio']
 
-    return struct.pack(SEGMENT_FMT, audio_rank, audio_uuid, 
+    return SEGMENT_STRUCT.pack(audio_rank, audio_uuid, 
         class_rank, offset, segment_uuid)
         
 
@@ -166,7 +173,7 @@ def unpack_key(key_bytes):
     n = len(key_bytes)
 
     if n == AUDIO_LEN:
-        audio_rank, audio_uuid, rank = struct.unpack(AUDIO_FMT, key_bytes)
+        audio_rank, audio_uuid, rank = AUDIO_STRUCT.unpack(key_bytes)
         if not (audio_rank == AUDIO_RANK == rank):
             raise ValueError('Invalid audio key')
         return {
@@ -175,7 +182,7 @@ def unpack_key(key_bytes):
         }
 
     if n == SEGMENT_LEN:
-        o =  struct.unpack(SEGMENT_FMT, key_bytes)
+        o = SEGMENT_STRUCT.unpack(key_bytes)
         audio_rank, audio_uuid, class_rank, start, segment_uuid = o
         if audio_rank != AUDIO_RANK:
             raise ValueError('Invalid segment key (audio_rank must be 0)')
@@ -187,7 +194,7 @@ def unpack_key(key_bytes):
         }
 
     if n == SPEAKER_LEN:
-        speaker_rank, speaker_uuid,_,_ = struct.unpack(SPEAKER_FMT, key_bytes)
+        speaker_rank, speaker_uuid, _, _ = SPEAKER_STRUCT.unpack(key_bytes)
         if speaker_rank != SPEAKER_RANK:
             m = f'Invalid speaker key (rank must be {struct_helper.SPEAKER_RANK})'
             raise ValueError(m)
@@ -197,14 +204,14 @@ def unpack_key(key_bytes):
         }
 
     if n == SPEAKER_AUDIO_LEN:
-        speaker_uuid, audio_uuid = struct.unpack(SPEAKER_AUDIO_FMT, key_bytes)
+        speaker_uuid, audio_uuid = SPEAKER_AUDIO_STRUCT.unpack(key_bytes)
         return {
             'speaker_id': speaker_uuid,
             'audio_id': audio_uuid,
         }
 
     if n == TIME_SCAN_LEN:
-        o = struct.unpack(TIME_SCAN_FMT, key_bytes)
+        o = TIME_SCAN_STRUCT.unpack(key_bytes)
         audio_rank, audio_uuid, child_class_rank, start = o
         object_type = RANK_CLASS_MAP[child_class_rank]
         if audio_rank != AUDIO_RANK:
