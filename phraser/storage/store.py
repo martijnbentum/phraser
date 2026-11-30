@@ -1,4 +1,6 @@
 import gc
+import inspect
+import keyword
 import pickle
 import random
 import time
@@ -513,11 +515,15 @@ class Store:
         '''Close the underlying LMDB environment and clear the cache.
         After closing, the store can no longer load or save objects.
         '''
+        self._close()
+        # objects frozen by load_many become collectable again
+        gc.unfreeze()
+
+    def _close(self):
+        '''Close the LMDB environment and clear the cache.'''
         self.DB.close()
         self._cache.clear()
         self.closed = True
-        # objects frozen by load_many become collectable again
-        gc.unfreeze()
 
     def is_open(self):
         '''return True if the store's LMDB env is open'''
@@ -530,8 +536,9 @@ class Store:
                 'Store is closed. Call store.open() to reopen it.')
 
     def __del__(self):
-        '''Close the LMDB environment when the store is garbage collected.'''
-        try: self.close()
+        '''Close the LMDB environment when the store is garbage collected;
+        no gc.unfreeze here, as this can run during a collection.'''
+        try: self._close()
         except Exception: pass
             
             
@@ -585,9 +592,12 @@ def _make_builder(cls, object_type, key_names):
     if len(set(names)) != len(names): return _dict_builder(names)
     if cls.__setattr__ is not object.__setattr__: return _dict_builder(names)
     for name in names:
-        if not name.isidentifier(): return _dict_builder(names)
-        attr = getattr(cls, name, None)
-        if hasattr(type(attr), '__set__'): return _dict_builder(names)
+        if not name.isidentifier() or keyword.iskeyword(name):
+            return _dict_builder(names)
+        attr = inspect.getattr_static(cls, name, None)
+        attr_type = type(attr)
+        if hasattr(attr_type, '__set__') or hasattr(attr_type, '__delete__'):
+            return _dict_builder(names)
     args = ', '.join(f'v{i}' for i in range(len(names)))
     body = '\n'.join(f'    obj.{name} = v{i}' for i, name in enumerate(names))
     namespace = {}
