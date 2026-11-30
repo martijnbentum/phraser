@@ -41,6 +41,7 @@ class Store:
         eager_query_roots:     load root keys now; False loads on query use
         '''
         t = time.time()
+        _release_frozen_objects()
         self.DB = lmdb_helper.DB(path = path)
         self.path = path
         self._cache = {}      # key:str → object
@@ -577,10 +578,12 @@ def _make_builder(cls, object_type, key_names):
     of the former __dict__.update). A generated function with plain
     attribute stores is about twice as fast as building a dict first.
     Falls back to __dict__.update when a field name is a data descriptor
-    on cls, because an attribute store would then call it.
+    on cls or cls defines __setattr__, because an attribute store would
+    then call it.
     '''
     names = struct_value.field_names(object_type) + key_names
     if len(set(names)) != len(names): return _dict_builder(names)
+    if cls.__setattr__ is not object.__setattr__: return _dict_builder(names)
     for name in names:
         if not name.isidentifier(): return _dict_builder(names)
         attr = getattr(cls, name, None)
@@ -590,6 +593,15 @@ def _make_builder(cls, object_type, key_names):
     namespace = {}
     exec(f'def build(obj, {args}):\n{body}\n', namespace)
     return namespace['build']
+
+
+def _release_frozen_objects():
+    '''Unfreeze objects frozen by an earlier large load_many and collect,
+    so a store dropped without close() is freed (and its LMDB environment
+    closed) before another store opens.'''
+    if not gc.get_freeze_count(): return
+    gc.unfreeze()
+    gc.collect()
 
 
 def _dict_builder(names):
