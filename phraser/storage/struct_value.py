@@ -276,15 +276,18 @@ def _unpack_str(buf, pos, bits):
 
 
 def _prepared(layout, obj_name):
-    '''Return the prepared (Struct, fixed fields, var fields) of a layout.
+    '''Return the prepared (Struct, fixed fields, var fields, all field
+    names) of a layout.
     Prepared once per layout object; the cache entry keeps the layout
     alive so its id cannot be reused.
     '''
     entry = _PREPARED.get(id(layout))
     if entry is not None and entry[0] is layout: return entry[1]
     var_fields = tuple(_parse_var_fields(layout['fields'], obj_name))
-    prepared = (struct.Struct(layout['fixed_fmt']),
-        tuple(layout['fixed_fields']), var_fields)
+    fixed_fields = tuple(layout['fixed_fields'])
+    names = fixed_fields + tuple(name for name, _ in var_fields)
+    prepared = (struct.Struct(layout['fixed_fmt']), fixed_fields,
+        var_fields, names)
     _PREPARED[id(layout)] = (layout, prepared)
     return prepared
 
@@ -312,7 +315,7 @@ def _pack_with_layout(layout, fixed, var, obj_name):
     var: dict of variable string values
     obj_name: string used in error messages
     '''
-    fixed_struct, fixed_fields, var_fields = _prepared(layout, obj_name)
+    fixed_struct, fixed_fields, var_fields, _ = _prepared(layout, obj_name)
 
     values = []
     for name in fixed_fields:
@@ -334,23 +337,48 @@ def _unpack_with_layout(layout, value_bytes, obj_name):
     value_bytes: bytes stored in LMDB
     obj_name: string used in error messages
     '''
-    fixed_struct, fixed_fields, var_fields = _prepared(layout, obj_name)
+    names = _prepared(layout, obj_name)[3]
+    values = _unpack_values(layout, value_bytes, obj_name)
+    return dict(zip(names, values))
+
+
+def _unpack_values(layout, value_bytes, obj_name):
+    '''Unpack one record to a tuple in field_names order: fixed fields,
+    then variable fields.
+    '''
+    fixed_struct, fixed_fields, var_fields, _ = _prepared(layout, obj_name)
 
     fixed_len = fixed_struct.size
     if len(value_bytes) < fixed_len:
         raise ValueError(f'{obj_name}: value too short for fixed header')
 
-    fixed_vals = fixed_struct.unpack_from(value_bytes)
-    out = dict(zip(fixed_fields, fixed_vals))
-
+    values = fixed_struct.unpack_from(value_bytes)
     pos = fixed_len
+    var_values = []
     for name, bits in var_fields:
-        out[name], pos = _unpack_str(value_bytes, pos, bits)
+        text, pos = _unpack_str(value_bytes, pos, bits)
+        var_values.append(text)
 
     if pos != len(value_bytes):
         raise ValueError(f'{obj_name}: trailing bytes not described by layout')
 
-    return out
+    return values + tuple(var_values)
+
+
+def field_names(object_type):
+    '''Field names of an object type's record, in unpack_values order.'''
+    return _prepared(LAYOUTS[object_type.lower()], object_type)[3]
+
+
+def unpack_values(object_type, value_bytes):
+    '''Unpack value bytes to a tuple in field_names(object_type) order.
+    Same checks as unpack_instance, without building a dict.
+    '''
+    name = object_type.lower()
+    layout = LAYOUTS.get(name)
+    if layout is None:
+        raise ValueError(f'Unsupported object type: {object_type}')
+    return _unpack_values(layout, value_bytes, name)
 
 
 

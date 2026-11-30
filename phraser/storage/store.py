@@ -16,6 +16,9 @@ from . import save_validation
 from . import struct_value
 from .struct_helper import CLASS_RANK_MAP, RANK_CLASS_MAP
 
+# load_many pauses garbage collection above this many keys
+_GC_PAUSE_MIN = 100_000
+
 
 class Store:
     """
@@ -352,9 +355,20 @@ class Store:
         bulk loading is much faster than loading one by one because it
         minimizes LMDB hits.
         garbage collection is disabled if loading more than 100,000 objects
-        to speed up loading further
+        to speed up loading further; afterwards all objects are frozen
+        (gc.freeze) so later collections skip them. close() unfreezes them.
         '''
         self._ensure_open()
+        if len(keys) <= _GC_PAUSE_MIN: return self._load_many(keys)
+        gc_was_enabled = gc.isenabled()
+        gc.disable()
+        try: return self._load_many(keys)
+        finally:
+            gc.freeze()
+            if gc_was_enabled: gc.enable()
+
+    def _load_many(self, keys):
+        '''load_many without the garbage collection handling.'''
         if len(keys) == 0: return []
         if len(keys) == 1: return [self.load(keys[0])]
         # preparation phase to return objects in same order as keys
@@ -385,25 +399,18 @@ class Store:
             return objs
 
         # lmdb loading phase to bulk load all objects not found in cache
-        # disable garbage collection for large loads to speed up loading
-        if len(not_found_in_cache) > 100_000: gc.disable()
-        try:
-            results = self.DB.load_many(keys = not_found_in_cache)
-            pairs = zip(not_found_in_cache, results)
-            missing = [key for key, value in pairs if value is None]
-            if missing: raise missing_keys_error(missing)
-            if self.verbose: print(time.time() - start, 'lmdb data loaded')
-            for key, value in zip(not_found_in_cache, results):
-                obj = value_key_to_instance(self, value, key)
-                self._bind(obj)
-                self._cache[key] = obj
-                for index in key_to_indices[key]: objs[index] = obj
-                self.load_counter[obj.object_type] += 1
-            # print(time.time() - start, 'objs created')
-        finally:
-            # reenable garbage collection (also in case of error)
-            if len(not_found_in_cache) > 100_000: gc.enable()
-        if self.verbose: print('gc enabled', time.time() - start)
+        results = self.DB.load_many(keys = not_found_in_cache)
+        pairs = zip(not_found_in_cache, results)
+        missing = [key for key, value in pairs if value is None]
+        if missing: raise missing_keys_error(missing)
+        if self.verbose: print(time.time() - start, 'lmdb data loaded')
+        for key, value in zip(not_found_in_cache, results):
+            obj = value_key_to_instance(self, value, key)
+            self._bind(obj)
+            self._cache[key] = obj
+            for index in key_to_indices[key]: objs[index] = obj
+            self.load_counter[obj.object_type] += 1
+        if self.verbose: print(time.time() - start, 'objs created')
         return objs
 
     def label_to_instances(self, label, object_type):
@@ -508,6 +515,8 @@ class Store:
         self.DB.close()
         self._cache.clear()
         self.closed = True
+        # objects frozen by load_many become collectable again
+        gc.unfreeze()
 
     def is_open(self):
         '''return True if the store's LMDB env is open'''
@@ -532,16 +541,62 @@ def value_key_to_instance(store, value, key):
     '''convert value, key loaded from LMDB to an instance of cls
     this speeds up loading by avoiding __init__ calls
     '''
-
-    info = key_helper.key_to_info(key)
-    object_type = info['object_type']
+    if len(key) == key_helper.SEGMENT_LEN:
+        o = key_helper.SEGMENT_STRUCT.unpack(key)
+        audio_rank, audio_id, class_rank, start, identifier = o
+        if audio_rank != _AUDIO_RANK:
+            raise ValueError('Invalid segment key (audio_rank must be 0)')
+        object_type = RANK_CLASS_MAP[class_rank]
+        key_names = _SEGMENT_KEY_NAMES
+        key_values = (object_type, audio_id, start, identifier)
+    else:
+        info = key_helper.key_to_info(key)
+        object_type = info['object_type']
+        key_names = tuple(info)
+        key_values = tuple(info.values())
     cls = store.CLASS_MAP[object_type]
+    builder = _BUILDERS.get((cls, object_type, key_names))
+    if builder is None:
+        builder = _make_builder(cls, object_type, key_names)
+        _BUILDERS[(cls, object_type, key_names)] = builder
     obj = cls.__new__(cls)
-    data = struct_value.unpack_instance(object_type, value)
-    data.update(info)
-    obj.__dict__.update(data)
+    builder(obj, *struct_value.unpack_values(object_type, value),
+        *key_values)
     stamp_persisted_identity(obj, key)
     return obj
+
+
+_AUDIO_RANK = CLASS_RANK_MAP['Audio']
+_SEGMENT_KEY_NAMES = ('object_type', 'audio_id', 'start', 'identifier')
+_BUILDERS = {}
+
+
+def _make_builder(cls, object_type, key_names):
+    '''Return a function that sets the record and key fields on a new
+    instance of cls, in the order value fields then key fields (the order
+    of the former __dict__.update). A generated function with plain
+    attribute stores is about twice as fast as building a dict first.
+    Falls back to __dict__.update when a field name is a data descriptor
+    on cls, because an attribute store would then call it.
+    '''
+    names = struct_value.field_names(object_type) + key_names
+    if len(set(names)) != len(names): return _dict_builder(names)
+    for name in names:
+        if not name.isidentifier(): return _dict_builder(names)
+        attr = getattr(cls, name, None)
+        if hasattr(type(attr), '__set__'): return _dict_builder(names)
+    args = ', '.join(f'v{i}' for i in range(len(names)))
+    body = '\n'.join(f'    obj.{name} = v{i}' for i, name in enumerate(names))
+    namespace = {}
+    exec(f'def build(obj, {args}):\n{body}\n', namespace)
+    return namespace['build']
+
+
+def _dict_builder(names):
+    '''Fallback builder: write the fields straight into __dict__.'''
+    def build(obj, *values):
+        obj.__dict__.update(zip(names, values))
+    return build
 
 
 def missing_keys_error(keys, limit=5):
