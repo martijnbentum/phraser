@@ -88,12 +88,13 @@ class DB:
         db_name:   Name of the LMDB database to use (default 'main').
         """
 
-        objs = [[] for _ in range(len(keys))]
         db = self.db[db_name]
         with self.env.begin() as txn:
-            for index, key in enumerate(keys):
-                objs[index] = txn.get(key, db = db)
-        return objs
+            # getmulti reads in one C call but skips missing keys;
+            # fall back to per-key reads so a missing key gives None
+            pairs = txn.cursor(db = db).getmulti(keys)
+            if len(pairs) == len(keys): return [value for _, value in pairs]
+            return [txn.get(key, db = db) for key in keys]
 
     def write(self, key, value, db_name = 'main', overwrite = False):
         '''Write byte value to LMDB under byte key.
