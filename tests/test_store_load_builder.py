@@ -10,6 +10,7 @@ from unittest.mock import patch
 from test_repairs import RepairCase
 
 from phraser import Store
+from phraser.models import Phone
 from phraser.storage import key_helper, store as store_module, struct_value
 
 
@@ -82,6 +83,24 @@ class TestLoadedFields(RepairCase):
             self.assertEqual(list(obj.__dict__.items())[:len(expected)],
                 expected)
 
+    def test_preloaded_fields_match_former_dict_path(self):
+        self.tree()
+        self.store.close()
+        with redirect_stdout(io.StringIO()):
+            self.store = Store(self.root / 'store')
+        rank = key_helper.CLASS_RANK_MAP['Phone']
+        keys = self.store.rank_to_keys_dict()[rank]
+        self.assertEqual(len(keys), 2)
+        self.store.preload_class_instances(Phone)
+        values = self.store.DB.load_many(keys=keys)
+        for key, value in zip(keys, values):
+            obj = self.store._cache[key]
+            self.assertIs(obj._store, self.store)
+            expected = old_style_fields(key, value)
+            self.assertEqual(list(obj.__dict__.items())[:len(expected)],
+                expected)
+        self.assertEqual(self.store.load_counter['Phone'], 2)
+
 
 class TestGarbageCollection(RepairCase):
     def setUp(self):
@@ -101,6 +120,14 @@ class TestGarbageCollection(RepairCase):
     def test_large_load_freezes_and_close_unfreezes(self):
         self.fresh_store()
         self.store.load_many(self.keys)
+        self.assertTrue(gc.isenabled())
+        self.assertGreater(gc.get_freeze_count(), 0)
+        self.store.close()
+        self.assertEqual(gc.get_freeze_count(), 0)
+
+    def test_large_preload_freezes_and_close_unfreezes(self):
+        self.fresh_store()
+        self.store.preload_class_instances(Phone)
         self.assertTrue(gc.isenabled())
         self.assertGreater(gc.get_freeze_count(), 0)
         self.store.close()
