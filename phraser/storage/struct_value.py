@@ -343,8 +343,8 @@ def _unpack_with_layout(layout, value_bytes, obj_name):
 
 
 def _unpack_values(layout, value_bytes, obj_name):
-    '''Unpack one record to a tuple in field_names order: fixed fields,
-    then variable fields.
+    '''Unpack one record to a tuple: fixed fields, then variable
+    fields.
     '''
     fixed_struct, fixed_fields, var_fields, _ = _prepared(layout, obj_name)
 
@@ -365,13 +365,18 @@ def _unpack_values(layout, value_bytes, obj_name):
     return values + tuple(var_values)
 
 
-def field_names(object_type):
-    '''Field names of an object type's record, in unpack_values order.'''
-    return _prepared(LAYOUTS[object_type.lower()], object_type)[3]
+def record_layout(object_type):
+    '''Prepared (Struct of the fixed part, fixed field names, variable
+    (name, bits) fields) of an object type's record.'''
+    name = object_type.lower()
+    layout = LAYOUTS.get(name)
+    if layout is None:
+        raise ValueError(f'Unsupported object type: {object_type}')
+    return _prepared(layout, name)[:3]
 
 
 def unpack_values(object_type, value_bytes):
-    '''Unpack value bytes to a tuple in field_names(object_type) order.
+    '''Unpack value bytes to a tuple: fixed fields, then variable fields.
     Same checks as unpack_instance, without building a dict.
     '''
     name = object_type.lower()

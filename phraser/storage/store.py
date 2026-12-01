@@ -370,52 +370,20 @@ class Store:
         '''load_many without the garbage collection handling.'''
         if len(keys) == 0: return []
         if len(keys) == 1: return [self.load(keys[0])]
-        # preparation phase to return objects in same order as keys
         start = time.time()
-        objs = [ [] for _ in range(len(keys)) ]
-        # a key may be requested more than once; fill every position
-        key_to_indices = {}
-        for index, key in enumerate(keys):
-            key_to_indices.setdefault(key, []).append(index)
-        if self.verbose: print(time.time() - start, 'objs initialized')
-
-        # cache phase to load all objects that are already in cache
-        not_found_in_cache = []
-        for key, indices in key_to_indices.items():
-            if key not in self._cache:
-                not_found_in_cache.append(key)
-                continue
-            obj = self._bind(self._cache[key])
-            for index in indices: objs[index] = obj
+        cache = self._cache
+        # a key may be requested more than once; load it once
+        unique = list(dict.fromkeys(keys))
+        for key in unique:
+            if key in cache: self._bind(cache[key])
         if self.verbose: print(time.time() - start, 'cache checked')
-
-        # if all found in cache or only one not found, return early
-        if len(not_found_in_cache) == 0: return objs
-        if len(not_found_in_cache) == 1:
-            key = not_found_in_cache[0]
-            obj = self.load(key)
-            for index in key_to_indices[key]: objs[index] = obj
-            return objs
-
-        # lmdb loading phase to bulk load all objects not found in cache
-        results = self.DB.load_many(keys = not_found_in_cache)
-        pairs = zip(not_found_in_cache, results)
-        missing = [key for key, value in pairs if value is None]
-        if missing: raise missing_keys_error(missing)
-        if self.verbose: print(time.time() - start, 'lmdb data loaded')
-        for key, value in zip(not_found_in_cache, results):
-            obj = value_key_to_instance(self, value, key)
-            self._bind(obj)
-            self._cache[key] = obj
-            for index in key_to_indices[key]: objs[index] = obj
-            self.load_counter[obj.object_type] += 1
+        self._cache_uncached(unique)
         if self.verbose: print(time.time() - start, 'objs created')
-        return objs
+        return [cache[key] for key in keys]
 
     def _cache_uncached(self, keys):
-        '''Load and cache the objects of unique keys not yet cached.
-        A preload variant of _load_many: no result list, so no key to
-        position bookkeeping.
+        '''Load and cache the objects of unique keys not yet cached
+        (used by _load_many and preload_class_instances).
         '''
         cache = self._cache
         keys = [key for key in keys if key not in cache]
@@ -572,54 +540,118 @@ def value_key_to_instance(store, value, key):
         if audio_rank != _AUDIO_RANK:
             raise ValueError('Invalid segment key (audio_rank must be 0)')
         object_type = RANK_CLASS_MAP[class_rank]
-        key_names = _SEGMENT_KEY_NAMES
-        key_values = (object_type, audio_id, start, identifier)
-    else:
-        info = key_helper.key_to_info(key)
-        object_type = info['object_type']
-        key_names = tuple(info)
-        key_values = tuple(info.values())
+        cls = store.CLASS_MAP[object_type]
+        loader = _SEGMENT_LOADERS.get(cls)
+        if loader is None:
+            loader = _make_loader(cls, object_type, _SEGMENT_KEY_NAMES)
+            _SEGMENT_LOADERS[cls] = loader
+        return loader(value, key, object_type, audio_id, start, identifier)
+    info = key_helper.key_to_info(key)
+    object_type = info['object_type']
+    key_names = tuple(info)
     cls = store.CLASS_MAP[object_type]
-    builder = _BUILDERS.get((cls, object_type, key_names))
-    if builder is None:
-        builder = _make_builder(cls, object_type, key_names)
-        _BUILDERS[(cls, object_type, key_names)] = builder
-    obj = cls.__new__(cls)
-    builder(obj, *struct_value.unpack_values(object_type, value),
-        *key_values)
-    stamp_persisted_identity(obj, key)
-    return obj
+    loader = _LOADERS.get((cls, key_names))
+    if loader is None:
+        loader = _make_loader(cls, object_type, key_names)
+        _LOADERS[(cls, key_names)] = loader
+    return loader(value, key, *info.values())
 
 
 _AUDIO_RANK = CLASS_RANK_MAP['Audio']
 _SEGMENT_KEY_NAMES = ('object_type', 'audio_id', 'start', 'identifier')
-_BUILDERS = {}
+_SEGMENT_LOADERS = {}
+_LOADERS = {}
 
 
-def _make_builder(cls, object_type, key_names):
-    '''Return a function that sets the record and key fields on a new
-    instance of cls, in the order value fields then key fields (the order
-    of the former __dict__.update). A generated function with plain
-    attribute stores is about twice as fast as building a dict first.
-    Falls back to __dict__.update when a field name is a data descriptor
-    on cls or cls defines __setattr__, because an attribute store would
-    then call it.
+def _make_loader(cls, object_type, key_names):
+    '''Return a function loader(value, key, *key_values) that decodes a
+    stored record and builds a stamped instance of cls (unbound).
+    Fields are set in the order record fields then key fields, the order
+    of the former __dict__.update. The generated function decodes the
+    record inline with the checks of struct_value.unpack_values and sets
+    the fields with plain attribute stores. Falls back to a __dict__
+    update when an attribute store would run class code (data descriptor
+    or __setattr__) or a name is not a plain identifier.
     '''
-    names = struct_value.field_names(object_type) + key_names
-    if len(set(names)) != len(names): return _dict_builder(names)
-    if cls.__setattr__ is not object.__setattr__: return _dict_builder(names)
+    fixed_struct, fixed_fields, var_fields = struct_value.record_layout(
+        object_type)
+    names = fixed_fields + tuple(name for name, _ in var_fields) + key_names
+    if not _plain_attribute_names(cls, names):
+        return _dict_loader(cls, object_type, names)
+    name = object_type.lower()
+    args = ', '.join(f'k{i}' for i in range(len(key_names)))
+    lines = [f'def load(value, key, {args}):', '    size = len(value)']
+    lines.append(f'    if size < {fixed_struct.size}:')
+    m = f'{name}: value too short for fixed header'
+    lines.append(f'        raise ValueError({m!r})')
+    values = [f'v{i}' for i in range(len(fixed_fields))]
+    lines.append(f'    {", ".join(values)}, = unpack_fixed(value)')
+    lines.append(f'    pos = {fixed_struct.size}')
+    for bits in (bits for _, bits in var_fields):
+        values.append(f'v{len(values)}')
+        lines.extend(_string_decode_lines(values[-1], bits))
+    m = f'{name}: trailing bytes not described by layout'
+    lines.append('    if pos != size:')
+    lines.append(f'        raise ValueError({m!r})')
+    lines.append('    obj = new(cls)')
+    values += [f'k{i}' for i in range(len(key_names))]
+    for field, value in zip(names, values):
+        lines.append(f'    obj.{field} = {value}')
+    lines.append('    obj._key = key')
+    lines.extend(_speaker_stamp_lines(names, values))
+    lines.append('    return obj')
+    namespace = {'unpack_fixed': fixed_struct.unpack_from, 'cls': cls,
+        'new': cls.__new__, 'stamp_speaker': _stamp_speaker}
+    exec('\n'.join(lines) + '\n', namespace)
+    return namespace['load']
+
+
+def _plain_attribute_names(cls, names):
+    '''True when every name can be set with a plain attribute store.'''
+    if len(set(names)) != len(names): return False
+    if cls.__setattr__ is not object.__setattr__: return False
     for name in names:
-        if not name.isidentifier() or keyword.iskeyword(name):
-            return _dict_builder(names)
+        if not name.isidentifier() or keyword.iskeyword(name): return False
         attr = inspect.getattr_static(cls, name, None)
         attr_type = type(attr)
         if hasattr(attr_type, '__set__') or hasattr(attr_type, '__delete__'):
-            return _dict_builder(names)
-    args = ', '.join(f'v{i}' for i in range(len(names)))
-    body = '\n'.join(f'    obj.{name} = v{i}' for i, name in enumerate(names))
-    namespace = {}
-    exec(f'def build(obj, {args}):\n{body}\n', namespace)
-    return namespace['build']
+            return False
+    return True
+
+
+def _string_decode_lines(target, bits):
+    '''Generated lines decoding one length-prefixed UTF-8 string at pos,
+    with the checks and messages of struct_value._unpack_str.'''
+    width = bits // 8
+    if bits == 8: length = 'value[pos]'
+    else: length = '(value[pos] << 8) | value[pos + 1]'
+    return [f'    if pos + {width} > size:',
+        f'        raise ValueError({f"truncated u{bits} length prefix"!r})',
+        f'    end = pos + {width} + ({length})',
+        '    if end > size:',
+        '        raise ValueError(\'truncated string payload\')',
+        f'    {target} = value[pos + {width}:end].decode(\'utf-8\')',
+        '    pos = end']
+
+
+def _speaker_stamp_lines(names, values):
+    '''Generated lines for the speaker part of stamp_persisted_identity.'''
+    if 'speaker_id' not in names:
+        return ['    stamp_speaker(obj)']
+    value = values[names.index('speaker_id')]
+    return [f'    if {value} is not None:',
+        f'        obj._persisted_speaker_id = {value}']
+
+
+def _dict_loader(cls, object_type, names):
+    '''Fallback loader: write the fields straight into __dict__.'''
+    def load(value, key, *key_values):
+        values = struct_value.unpack_values(object_type, value)
+        obj = cls.__new__(cls)
+        obj.__dict__.update(zip(names, values + key_values))
+        stamp_persisted_identity(obj, key)
+        return obj
+    return load
 
 
 @contextlib.contextmanager
@@ -643,13 +675,6 @@ def _release_frozen_objects():
     gc.collect()
 
 
-def _dict_builder(names):
-    '''Fallback builder: write the fields straight into __dict__.'''
-    def build(obj, *values):
-        obj.__dict__.update(zip(names, values))
-    return build
-
-
 def missing_keys_error(keys, limit=5):
     '''KeyError naming keys that have no stored row (first few shown).'''
     shown = ', '.join(key.hex() for key in keys[:limit])
@@ -664,6 +689,11 @@ def stamp_persisted_identity(obj, key):
     its own stamp. Segment._validate_for_save compares both on later
     saves.'''
     obj._key = key
+    _stamp_speaker(obj)
+
+
+def _stamp_speaker(obj):
+    '''The speaker part of stamp_persisted_identity.'''
     speaker_id = getattr(obj, 'speaker_id', None)
     if speaker_id is not None:
         obj._persisted_speaker_id = speaker_id

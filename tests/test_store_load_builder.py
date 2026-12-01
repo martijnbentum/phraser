@@ -1,4 +1,4 @@
-'''Object building and garbage collection handling in Store loading.'''
+'''Object loading and garbage collection handling in Store loading.'''
 
 import gc
 import io
@@ -10,7 +10,7 @@ from unittest.mock import patch
 from test_repairs import RepairCase
 
 from phraser import Store
-from phraser.models import Phone
+from phraser.models import Audio, Phone
 from phraser.storage import key_helper, store as store_module, struct_value
 
 
@@ -34,38 +34,78 @@ class WithProperty:
 
 class WithSetattr:
     def __setattr__(self, name, value):
-        raise AssertionError('__setattr__ must not be called')
+        self.__dict__.setdefault('_set_names', []).append(name)
+        object.__setattr__(self, name, value)
 
 
-class TestBuilder(unittest.TestCase):
-    def build(self, cls, names, values):
-        obj = cls.__new__(cls)
-        with patch.object(struct_value, 'field_names', return_value=()):
-            builder = store_module._make_builder(cls, 'Phone', names)
-        builder(obj, *values)
-        return obj
+SPEAKER = b'speaker1'
 
-    def test_plain_class_gets_attribute_stores(self):
-        obj = self.build(Plain, ('label', 'start'), ('a', 10))
-        self.assertEqual(obj.__dict__, {'label': 'a', 'start': 10})
+
+def phone_value(label='a', tail=b''):
+    '''A stored Phone record with the given label.'''
+    fixed_struct, _, _ = struct_value.record_layout('Phone')
+    fixed = fixed_struct.pack(1, 0, 0, 0, 20, 10, 10, SPEAKER, b'p' * 8,
+        b'q' * 8)
+    label = label.encode('utf-8')
+    return fixed + bytes([len(label)]) + label + tail
+
+
+def load(cls, key_names, key_values, value=None):
+    if value is None: value = phone_value()
+    loader = store_module._make_loader(cls, 'Phone', key_names)
+    return loader(value, b'key', *key_values)
+
+
+class TestLoader(unittest.TestCase):
+    def test_plain_class_gets_fields_key_and_speaker_stamp(self):
+        obj = load(Plain, ('start',), (10,))
+        names = struct_value.record_layout('Phone')[1] + ('label', 'start')
+        self.assertEqual(list(obj.__dict__)[:len(names)], list(names))
+        self.assertEqual((obj.label, obj.start, obj.end), ('a', 10, 20))
+        self.assertEqual(obj._key, b'key')
+        self.assertEqual(obj._persisted_speaker_id, SPEAKER)
+
+    def test_non_ascii_label(self):
+        obj = load(Plain, (), (), phone_value('ɛi'))
+        self.assertEqual(obj.label, 'ɛi')
 
     def test_data_descriptor_field_is_written_to_dict(self):
-        obj = self.build(WithProperty, ('label',), ('a',))
-        self.assertEqual(obj.__dict__, {'label': 'a'})
+        obj = load(WithProperty, (), ())
+        self.assertEqual(obj.__dict__['label'], 'a')
         self.assertEqual(obj.label, 'from property')
 
-    def test_class_with_setattr_bypasses_it(self):
-        obj = self.build(WithSetattr, ('label',), ('a',))
-        self.assertEqual(obj.__dict__, {'label': 'a'})
+    def test_class_with_setattr_bypasses_it_for_record_fields(self):
+        obj = load(WithSetattr, ('start',), (10,))
+        self.assertEqual((obj.label, obj.start), ('a', 10))
+        self.assertEqual(obj._set_names, ['_key', '_persisted_speaker_id'])
 
     def test_keyword_field_name_is_written_to_dict(self):
-        obj = self.build(Plain, ('class', 'label'), ('c', 'a'))
-        self.assertEqual(obj.__dict__, {'class': 'c', 'label': 'a'})
+        obj = load(Plain, ('class',), ('c',))
+        self.assertEqual(obj.__dict__['class'], 'c')
 
     def test_duplicate_names_keep_first_position_and_last_value(self):
-        obj = self.build(Plain, ('start', 'label', 'start'), (1, 'a', 2))
-        self.assertEqual(list(obj.__dict__.items()),
-            [('start', 2), ('label', 'a')])
+        obj = load(Plain, ('label',), ('k',))
+        names = list(obj.__dict__)
+        self.assertEqual(names.count('label'), 1)
+        self.assertLess(names.index('label'), names.index('_key'))
+        self.assertEqual(obj.label, 'k')
+
+    def test_bad_records_raise_like_unpack_values(self):
+        good = phone_value()
+        fixed_size = struct_value.record_layout('Phone')[0].size
+        bad = {'too short': good[:fixed_size - 1],
+            'no length prefix': good[:fixed_size],
+            'truncated payload': phone_value('abc')[:-1],
+            'trailing bytes': phone_value(tail=b'x')}
+        for cls in (Plain, WithSetattr):
+            for name, value in bad.items():
+                with self.subTest(cls=cls.__name__, case=name):
+                    with self.assertRaises(ValueError) as expected:
+                        struct_value.unpack_values('Phone', value)
+                    with self.assertRaises(ValueError) as got:
+                        load(cls, (), (), value)
+                    self.assertEqual(str(got.exception),
+                        str(expected.exception))
 
 
 class TestLoadedFields(RepairCase):
@@ -82,6 +122,19 @@ class TestLoadedFields(RepairCase):
             expected = old_style_fields(key, value)
             self.assertEqual(list(obj.__dict__.items())[:len(expected)],
                 expected)
+
+    def test_long_and_non_ascii_strings_round_trip(self):
+        filename = 'ë/' * 200 + 'clip.wav'
+        audio = self.store.create(Audio, filename=filename, duration=1000,
+            dataset='cv', language='nld', save=True)
+        key = audio.key
+        self.store.close()
+        with redirect_stdout(io.StringIO()):
+            self.store = Store(self.root / 'store')
+        loaded = self.store.load_many([key, self.audio.key])[0]
+        self.assertGreater(len(filename.encode('utf-8')), 255)
+        self.assertEqual(loaded.filename, filename)
+        self.assertEqual((loaded.dataset, loaded.language), ('cv', 'nld'))
 
     def test_preloaded_fields_match_former_dict_path(self):
         self.tree()
