@@ -1,4 +1,3 @@
-import bisect
 from pathlib import Path
 import pickle
 
@@ -10,8 +9,6 @@ from . import key_helper
 from . import struct_value
 
 default_db_name = 'main'
-# appended to a 10-byte key prefix: sorts after every key with it
-_RUN_END = b'\xff' * 16
 
 class DB:
     def __init__(self, path=locations.cgn_lmdb, map_size=1024**4,
@@ -243,20 +240,14 @@ class DB:
 
     def rank_to_keys_dict(self):
         '''Return {class rank: keys} for the main db, keys in LMDB order.
-        Keys sort by their first ten bytes (owner rank and uuid, then
-        class rank at byte 9), so each class of an owner is one contiguous
-        run; all keys are read in one call and split per run.
+        A plain loop over the cursor with no other per-key work; this
+        matters with tens of millions of keys.
         '''
         d = {k:[] for k in key_helper.RANK_CLASS_MAP.keys()}
         with self.env.begin() as txn:
             cursor = txn.cursor(db = self.db['main'])
-            keys = list(cursor.iternext(keys=True, values=False))
-        index, n = 0, len(keys)
-        while index < n:
-            key = keys[index]
-            run_end = bisect.bisect_left(keys, key[:10] + _RUN_END, index)
-            d[key[9]].extend(keys[index:run_end])
-            index = run_end
+            for key in cursor.iternext(keys=True, values=False):
+                d[key[9]].append(key)
         return d
 
     def all_object_type_keys(self, object_type, d = None):
