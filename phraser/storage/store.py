@@ -1,3 +1,4 @@
+import contextlib
 import gc
 import inspect
 import keyword
@@ -363,12 +364,7 @@ class Store:
         '''
         self._ensure_open()
         if len(keys) <= _GC_PAUSE_MIN: return self._load_many(keys)
-        gc_was_enabled = gc.isenabled()
-        gc.disable()
-        try: return self._load_many(keys)
-        finally:
-            gc.freeze()
-            if gc_was_enabled: gc.enable()
+        with _gc_paused(): return self._load_many(keys)
 
     def _load_many(self, keys):
         '''load_many without the garbage collection handling.'''
@@ -415,6 +411,24 @@ class Store:
             self.load_counter[obj.object_type] += 1
         if self.verbose: print(time.time() - start, 'objs created')
         return objs
+
+    def _cache_uncached(self, keys):
+        '''Load and cache the objects of unique keys not yet cached.
+        A preload variant of _load_many: no result list, so no key to
+        position bookkeeping.
+        '''
+        cache = self._cache
+        keys = [key for key in keys if key not in cache]
+        if not keys: return
+        values = self.DB.load_many(keys = keys)
+        missing = [key for key, value in zip(keys, values) if value is None]
+        if missing: raise missing_keys_error(missing)
+        counter = self.load_counter
+        for key, value in zip(keys, values):
+            obj = value_key_to_instance(self, value, key)
+            obj._store = self
+            cache[key] = obj
+            counter[obj.object_type] += 1
 
     def label_to_instances(self, label, object_type):
         '''Return all instances of object_type whose label matches label.
@@ -487,7 +501,10 @@ class Store:
         class_name = cls.__name__
         if class_name in self._classes_loaded: return
         keys = self.rank_to_keys_dict().get(rank, [])
-        self.load_many(keys)
+        self._ensure_open()
+        if len(keys) <= _GC_PAUSE_MIN: self._cache_uncached(keys)
+        else:
+            with _gc_paused(): self._cache_uncached(keys)
         duration = time.time() - start
         m = f'Loaded all objects of class: {cls.__name__}'
         m += f', in {duration:.2f} seconds.'
@@ -603,6 +620,18 @@ def _make_builder(cls, object_type, key_names):
     namespace = {}
     exec(f'def build(obj, {args}):\n{body}\n', namespace)
     return namespace['build']
+
+
+@contextlib.contextmanager
+def _gc_paused():
+    '''Pause garbage collection for a large load, then freeze all objects
+    so later collections skip them; restore the previous gc state.'''
+    gc_was_enabled = gc.isenabled()
+    gc.disable()
+    try: yield
+    finally:
+        gc.freeze()
+        if gc_was_enabled: gc.enable()
 
 
 def _release_frozen_objects():
