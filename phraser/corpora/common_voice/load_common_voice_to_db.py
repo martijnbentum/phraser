@@ -28,7 +28,6 @@ from phraser import locations
 from phraser import models
 from phraser import Store
 from phraser.storage import key_helper
-from phraser.storage import store as store_module
 from phraser.textgrids import textgrid_to_segments
 
 from . import dutch_syllables
@@ -76,7 +75,7 @@ def open_store(iso, path=None):
     '''Return the store for a language (opened once per process, created
     when new); key lists load on first query, as loading writes.'''
     if path is None: path = locations.common_voice_lmdb(iso)
-    return store_module.open_store(path, prepare_queries=False)
+    return Store(path=path, prepare_queries=False)
 
 
 def save_speakers(speaker_infos, store):

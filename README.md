@@ -118,9 +118,9 @@ Every segment is constructed with its identity: `label`, `start`, `end`,
 nothing is written until an explicit save.
 
 ```python
-from phraser import Audio, Phrase, Word, Syllable, Phone, Speaker, open_store
+from phraser import Audio, Phrase, Word, Syllable, Phone, Speaker, Store
 
-store = open_store("/path/to/lmdb")
+store = Store("/path/to/lmdb")
 audio = store.create(Audio, filename="example.wav")
 speaker = store.create(Speaker, name="spk1", dataset="demo")
 
@@ -134,23 +134,21 @@ phone = store.create(Phone, label="h", start=0, end=100, **identity)
 
 ### Open a store
 
-A process has at most one `Store` per path. `open_store(path)` returns the
-store that is already open for that path (with everything it has loaded),
-or opens it; `Store(path)` opens a new store and raises if the path is
-already open in this process.
+A process has one `Store` per path: `Store(path)` returns the store that is
+already open for that path (with everything it has loaded), or opens it.
 
 ```python
-from phraser import close_stores, open_store
+from phraser import Store, close_stores
 
-store = open_store('/path/to/lmdb')    # ready to query
-same = open_store('/path/to/lmdb')     # the same object, nothing reloads
+store = Store('/path/to/lmdb')    # ready to query
+same = Store('/path/to/lmdb')     # the same object, nothing reloads
 ```
 
 By default opening also loads the key lists of all classes, so the first
 query does not wait for the key scan. For work on known keys, skip it:
 
 ```python
-store = open_store('/path/to/lmdb', prepare_queries=False)
+store = Store('/path/to/lmdb', prepare_queries=False)
 phone = store.load(phone_key)  # direct read, no whole-store key scan
 list(store.phones.filter(label='a'))  # the first query loads the key lists
 ```
@@ -161,8 +159,8 @@ loading is deferred, not model-object loading. `repr(store)` is cheap;
 `str(store)` requests database counts and can trigger the scan.
 `store.refresh_query_roots()` always rebuilds the key lists.
 
-`store.close()` closes the store for every user of it; `open_store(path)`
-opens it again. `close_stores()` closes all open stores. Large loads
+`store.close()` closes the store for every user of it; `Store(path)` opens
+it again. `close_stores()` closes all open stores. Large loads
 (`load_many`, `preload_class_instances`) freeze the loaded objects so later
 garbage collections skip them; they become collectable again when the last
 open store closes.
@@ -192,10 +190,10 @@ suppresses individual constructor/link writes so the loader can build all
 later.
 
 ```python
-from phraser import open_store
+from phraser import Store
 from phraser import textgrids
 
-store = open_store("/path/to/lmdb")
+store = Store("/path/to/lmdb")
 items = textgrids.textgrid_filename_to_database_objects(
     "example.TextGrid",
     audio=audio,
@@ -541,9 +539,9 @@ The underlying helpers (`get_phone_features`, `get_feature_vector`,
 ## Copy recording materials to another store
 
 ```python
-from phraser import copy_audio_materials, open_store
+from phraser import Store, copy_audio_materials
 
-source = open_store('/path/to/source')
+source = Store(path='/path/to/source')
 goal = copy_audio_materials(audio_keys, '/path/to/experiment/phraser_store',
     source_store=source)
 # Work with goal.audios, goal.words, etc.; the caller owns both stores.

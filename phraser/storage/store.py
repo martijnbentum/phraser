@@ -25,20 +25,6 @@ _GC_PAUSE_MIN = 100_000
 _OPEN_STORES = {}
 
 
-def open_store(path=locations.cgn_lmdb, prepare_queries=True):
-    '''Return the open Store for path, opening it if this process has not.
-    One Store per path per process: a store that is already open is
-    returned as is (cache and loaded objects included), never reloaded.
-    path:              LMDB directory
-    prepare_queries:   load the key lists of all classes before returning,
-                       also on a store that is already open
-    '''
-    store = _OPEN_STORES.get(_path_key(path))
-    if store is None: return Store(path, prepare_queries=prepare_queries)
-    if prepare_queries: store.prepare_queries()
-    return store
-
-
 def close_stores():
     '''Close every open store in this process.'''
     for store in list(_OPEN_STORES.values()):
@@ -52,6 +38,10 @@ def _path_key(path):
 
 class Store:
     """
+    One Store per path per process: Store(path) returns the store that is
+    already open for that path (cache and loaded objects included), or
+    opens it. close() closes it for every user; Store(path) opens it again.
+
     Barebones LMDB-backed store with:
     - safe caching
     - no nested pickles
@@ -62,17 +52,26 @@ class Store:
     before relying on store-level query roots.
     """
 
+    def __new__(cls, path=locations.cgn_lmdb, prepare_queries=True):
+        '''Return the open store for path; a new instance otherwise.'''
+        store = _OPEN_STORES.get(_path_key(path))
+        if store is not None: return store
+        return super().__new__(cls)
+
     def __init__(self, path=locations.cgn_lmdb, prepare_queries=True):
-        '''Open a new Store. Raises if this process already has the path
-        open; use open_store(path) to get the open store.
+        '''Open the store for path, or reuse it when this process has it
+        open (see __new__); never reloads an open store.
         path:              LMDB directory
-        prepare_queries:   load the key lists of all classes now, so the
-                           first query does not wait for it; False loads
-                           them on first query use
+        prepare_queries:   load the key lists of all classes before
+                           returning (also on a reused store), so the first
+                           query does not wait for it; False loads them on
+                           first query use and never undoes preparation
         '''
+        if self._is_registered():
+            if prepare_queries: self.prepare_queries()
+            return
         t = time.time()
         self._path_key = _path_key(path)
-        _check_not_open(self._path_key)
         self.DB = lmdb_helper.DB(path = path)
         _OPEN_STORES[self._path_key] = self
         self.closed = False
@@ -82,6 +81,11 @@ class Store:
             self._close()
             raise
         print(f'Store loaded in {time.time() - t:.2f} seconds')
+
+    def _is_registered(self):
+        '''True when this instance is the open store for its path.'''
+        path_key = getattr(self, '_path_key', None)
+        return _OPEN_STORES.get(path_key) is self
 
     def _init_state(self, path, prepare_queries):
         '''Set up caches, counters and query roots of a newly opened store.'''
@@ -525,7 +529,7 @@ class Store:
     def close(self):
         '''Close the underlying LMDB environment and clear the cache, for
         every user of this store. After closing, the store can no longer
-        load or save objects; open_store(path) opens it again.
+        load or save objects; Store(path) opens it again.
         When no store is left open, objects frozen by large loads become
         collectable again.
         '''
@@ -549,7 +553,7 @@ class Store:
         '''raise ClosedStoreError if the store has been closed'''
         if self.closed:
             raise ClosedStoreError(
-                'Store is closed. Call open_store(path) to reopen it.')
+                'Store is closed. Call Store(path) to reopen it.')
 
     def __del__(self):
         '''Close the LMDB environment when the store is garbage collected;
@@ -688,8 +692,8 @@ def _dict_loader(cls, object_type, names):
 def _check_not_open(path_key):
     '''Raise if this process already has a store open for path_key.'''
     if path_key not in _OPEN_STORES: return
-    m = f'a store is already open for {path_key} in this process; '
-    m += 'use open_store(path) to get it'
+    m = f'another store is open for {path_key} in this process; '
+    m += 'use Store(path) to get it'
     raise ValueError(m)
 
 

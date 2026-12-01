@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from test_repairs import RepairCase
 
-from phraser import Store, close_stores, open_store
+from phraser import Store, close_stores
 from phraser.models import Audio, Phone
 from phraser.storage import key_helper, store as store_module, struct_value
 
@@ -180,7 +180,7 @@ class TestGarbageCollection(RepairCase):
 
     def other_store(self):
         with redirect_stdout(io.StringIO()):
-            return open_store(self.root / 'other')
+            return Store(self.root / 'other')
 
     def test_large_load_freezes_and_closing_the_last_store_unfreezes(self):
         self.fresh_store()
