@@ -28,6 +28,7 @@ from phraser import locations
 from phraser import models
 from phraser import Store
 from phraser.storage import key_helper
+from phraser.storage import store as store_module
 from phraser.textgrids import textgrid_to_segments
 
 from . import dutch_syllables
@@ -72,9 +73,10 @@ def _map_symbol(mapping, symbol):
 
 
 def open_store(iso, path=None):
-    '''Open (or create) the store for a language.'''
+    '''Return the store for a language (opened once per process, created
+    when new); key lists load on first query, as loading writes.'''
     if path is None: path = locations.common_voice_lmdb(iso)
-    return Store(path=path)
+    return store_module.open_store(path, prepare_queries=False)
 
 
 def save_speakers(speaker_infos, store):
@@ -204,7 +206,7 @@ def estimate_store_size(iso, n_clips=500, max_per_speaker=None, base=None):
     tmp = tempfile.mkdtemp(prefix=f'cv_{iso}_estimate_')
     store = None
     try:
-        store = Store(path=tmp)
+        store = Store(path=tmp, prepare_queries=False)
         empty = store_bytes(store)
         report = load_prepared(sample, iso, store)
         n = report['n_loaded']

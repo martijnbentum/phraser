@@ -570,8 +570,8 @@ def _can_reuse_query_keys(store, plan, transaction_id):
     for change in plan._iter_changes():
         if change['database'] != 'main': continue
         if change['before'] is None or change['after'] is None: return False
-    if not hasattr(store, '_rank_to_keys_dict'):
-        return not store.eager_query_roots
+    # key lists not loaded yet: the first query reads them fresh
+    if not hasattr(store, '_rank_to_keys_dict'): return True
     return store._rank_to_keys_transaction_id == transaction_id
 
 

@@ -11,7 +11,7 @@ from .sampling import build_syllable_lexicon, build_word_lexicon
 from .sampling import sample_audios, sample_phone_tokens, sample_phrase_tokens
 from .sampling import sample_speakers, sample_syllable_tokens, sample_word_tokens
 from .storage.key_helper import SEGMENT_KEY_LENGTH
-from .storage.store import Store
+from .storage.store import Store, close_stores, open_store
 
 __all__ = [
     "Audio",
@@ -36,6 +36,7 @@ __all__ = [
     "build_syllable_lexicon",
     "build_word_lexicon",
     "bulk_delete_markers",
+    "close_stores",
     "compact",
     "copy_audio_materials",
     "copy_store",
@@ -43,6 +44,7 @@ __all__ = [
     "load_report",
     "make_marker",
     "make_markers",
+    "open_store",
     "sample_audios",
     "sample_phone_tokens",
     "sample_phrase_tokens",

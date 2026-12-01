@@ -180,7 +180,7 @@ def copy_audio_materials(audio_keys, goal_store_root, source_store):
     print(f'Checking {len(keys):,} source Audio keys...', flush=True)
     _check_audio_keys(keys, source_store)
     print(f'Creating destination store: {root}', flush=True)
-    goal = Store(path=root)
+    goal = Store(path=root, prepare_queries=False)
     copied_speakers = set()
     try:
         print('Copying recording hierarchies...', flush=True)

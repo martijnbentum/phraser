@@ -112,7 +112,7 @@ def build_cgn_awd_database(audio_dir=cgn_audio_dir, db_path=cgn_db_path,
     recordings = collect_cgn_audio_and_transcription_files(
         audio_dir, ort_dir, awd_dir, strict=strict_pairs, report=report)
     speaker_metadata = load_speaker_metadata(speaker_file, report)
-    store = Store(path=target)
+    store = Store(path=target, prepare_queries=False)
     state = make_cgn_import_state(
         store, report, speaker_metadata, recordings, resume=resume)
     iterable = progressbar(recordings) if show_progress else recordings

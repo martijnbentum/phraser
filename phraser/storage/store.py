@@ -3,8 +3,8 @@ import gc
 import inspect
 import keyword
 import pickle
-import random
 import time
+from pathlib import Path
 
 from .. import locations
 from .. import models
@@ -12,7 +12,7 @@ from .. import query
 from .. import utils
 from ..errors import ClosedStoreError, UnboundStoreError
 from ..models.segment import keep_owned_descendants
-from ..utils import B, G, GR, R, RE
+from ..utils import B, G, R, RE
 from . import key_helper
 from . import lmdb_helper
 from . import save_validation
@@ -21,6 +21,33 @@ from .struct_helper import CLASS_RANK_MAP, RANK_CLASS_MAP
 
 # load_many pauses garbage collection above this many keys
 _GC_PAUSE_MIN = 100_000
+# open stores in this process: resolved path -> Store (one per path)
+_OPEN_STORES = {}
+
+
+def open_store(path=locations.cgn_lmdb, prepare_queries=True):
+    '''Return the open Store for path, opening it if this process has not.
+    One Store per path per process: a store that is already open is
+    returned as is (cache and loaded objects included), never reloaded.
+    path:              LMDB directory
+    prepare_queries:   load the key lists of all classes before returning,
+                       also on a store that is already open
+    '''
+    store = _OPEN_STORES.get(_path_key(path))
+    if store is None: return Store(path, prepare_queries=prepare_queries)
+    if prepare_queries: store.prepare_queries()
+    return store
+
+
+def close_stores():
+    '''Close every open store in this process.'''
+    for store in list(_OPEN_STORES.values()):
+        store.close()
+
+
+def _path_key(path):
+    '''Registry key of a store path: absolute, symlinks resolved.'''
+    return Path(path).expanduser().resolve()
 
 
 class Store:
@@ -35,32 +62,38 @@ class Store:
     before relying on store-level query roots.
     """
 
-    def __init__(self, path=locations.cgn_lmdb, fraction=None,
-        verbose=False, eager_query_roots=True):
-        '''Open a Store and optionally defer query-root key loading.
-        path:                 LMDB directory
-        fraction:             optional sample to preload; requires key loading
-        verbose:              print additional loading information
-        eager_query_roots:     load root keys now; False loads on query use
+    def __init__(self, path=locations.cgn_lmdb, prepare_queries=True):
+        '''Open a new Store. Raises if this process already has the path
+        open; use open_store(path) to get the open store.
+        path:              LMDB directory
+        prepare_queries:   load the key lists of all classes now, so the
+                           first query does not wait for it; False loads
+                           them on first query use
         '''
         t = time.time()
-        _release_frozen_objects()
+        self._path_key = _path_key(path)
+        _check_not_open(self._path_key)
         self.DB = lmdb_helper.DB(path = path)
+        _OPEN_STORES[self._path_key] = self
+        self.closed = False
+        self._cache = {}      # key:bytes → object
+        try: self._init_state(path, prepare_queries)
+        except BaseException:
+            self._close()
+            raise
+        print(f'Store loaded in {time.time() - t:.2f} seconds')
+
+    def _init_state(self, path, prepare_queries):
+        '''Set up caches, counters and query roots of a newly opened store.'''
         self.path = path
-        self._cache = {}      # key:str → object
         self.CLASS_MAP = {}
         self.save_counter = {}
         self.load_counter = {}
         self.save_key_counter = {}
-        self.verbose = verbose
-        self.eager_query_roots = eager_query_roots
+        self.verbose = False  # print extra loading information
         self._classes_loaded = {}
-        self.fraction = None
-        self.closed = False
         self._register_default_classes()
-        if fraction is not None:
-            self._preload_sampled_fraction(fraction)
-        print(f'Store loaded in {time.time() - t:.2f} seconds')
+        if prepare_queries: self.prepare_queries()
 
     def __repr__(self):
         m = f'<{R}Store{RE} {B}path{RE} {self.path} | '
@@ -83,10 +116,6 @@ class Store:
         m += f'{G}fully cached classes:{RE} '
         x = [name for name, loaded in self._classes_loaded.items() if loaded]
         m += f'  {", ".join(x)}\n'
-        if self.fraction is not None:
-            m += f'using part of db {B}sampling fraction{RE} {self.fraction}\n'
-            m += f'construct {R}Store(path){RE} to gain full access to db\n'
-        else: m += f'{GR}using full database (no sampling fraction){RE}\n'
         return m
 
     def register(self, cls):
@@ -124,8 +153,7 @@ class Store:
         self._query_roots = {}
         for class_name, cls in self.CLASS_MAP.items():
             attr = class_name.lower() + 's'  # Audio->audios, Phrase->phrases
-            root = query.get_class_object(cls, self,
-                eager=self.eager_query_roots)
+            root = query.get_class_object(cls, self)
             setattr(self, attr, root)
             self.relations_to_class_map[attr] = cls
             self._query_roots[cls] = root
@@ -138,6 +166,11 @@ class Store:
         runtime (e.g. get_or_none lookups in Audio, Phrase, Word, etc.).
         '''
         return self._query_roots[cls]
+
+    def prepare_queries(self):
+        '''Load the key lists of all classes now (once), so queries do not
+        wait for the key scan.'''
+        self.rank_to_keys_dict()
 
     def refresh_query_roots(self):
         '''Invalidate the cached rank-to-keys dict and re-attach query roots.
@@ -479,36 +512,34 @@ class Store:
         if self.verbose: print(m) 
         self._classes_loaded[class_name] = True
 
-    def _preload_sampled_fraction(self, fraction):
-        '''preload a fraction of all objects per class'''
-        self.fraction = fraction
-        if self.fraction is None: return
-        phrases = sample_instances_from_class(self, 'Phrase', self.fraction)
-        d = load_hierarchy_from_phrases(self, phrases['instances'])
-        d['Phrase'] = phrases
-        for key in self.CLASS_MAP.keys():
-            if key in d: self._classes_loaded[key] = True
-
     def open(self):
         '''(Re)open the underlying LMDB environment.
         Use after close() to make the store usable again.
         '''
+        if not self.closed: return
+        _check_not_open(self._path_key)
         self.DB.open()
+        _OPEN_STORES[self._path_key] = self
         self.closed = False
 
     def close(self):
-        '''Close the underlying LMDB environment and clear the cache.
-        After closing, the store can no longer load or save objects.
+        '''Close the underlying LMDB environment and clear the cache, for
+        every user of this store. After closing, the store can no longer
+        load or save objects; open_store(path) opens it again.
+        When no store is left open, objects frozen by large loads become
+        collectable again.
         '''
         self._close()
-        # objects frozen by load_many become collectable again
-        gc.unfreeze()
+        if not _OPEN_STORES: gc.unfreeze()
 
     def _close(self):
-        '''Close the LMDB environment and clear the cache.'''
+        '''Close the LMDB environment, clear the cache and leave the
+        registry of open stores.'''
         self.DB.close()
         self._cache.clear()
         self.closed = True
+        if _OPEN_STORES.get(self._path_key) is self:
+            del _OPEN_STORES[self._path_key]
 
     def is_open(self):
         '''return True if the store's LMDB env is open'''
@@ -518,7 +549,7 @@ class Store:
         '''raise ClosedStoreError if the store has been closed'''
         if self.closed:
             raise ClosedStoreError(
-                'Store is closed. Call store.open() to reopen it.')
+                'Store is closed. Call open_store(path) to reopen it.')
 
     def __del__(self):
         '''Close the LMDB environment when the store is garbage collected;
@@ -654,25 +685,29 @@ def _dict_loader(cls, object_type, names):
     return load
 
 
+def _check_not_open(path_key):
+    '''Raise if this process already has a store open for path_key.'''
+    if path_key not in _OPEN_STORES: return
+    m = f'a store is already open for {path_key} in this process; '
+    m += 'use open_store(path) to get it'
+    raise ValueError(m)
+
+
 @contextlib.contextmanager
 def _gc_paused():
     '''Pause garbage collection for a large load, then freeze all objects
-    so later collections skip them; restore the previous gc state.'''
+    so later collections skip them; restore the previous gc state.
+    Collects first, so garbage that exists before the load (also from
+    other libraries) is not frozen with it; frozen objects are skipped,
+    so this only scans what was allocated since the last freeze.
+    Unfrozen again when the last open store closes (Store.close).'''
+    gc.collect()
     gc_was_enabled = gc.isenabled()
     gc.disable()
     try: yield
     finally:
         gc.freeze()
         if gc_was_enabled: gc.enable()
-
-
-def _release_frozen_objects():
-    '''Unfreeze objects frozen by an earlier large load_many and collect,
-    so a store dropped without close() is freed (and its LMDB environment
-    closed) before another store opens.'''
-    if not gc.get_freeze_count(): return
-    gc.unfreeze()
-    gc.collect()
 
 
 def missing_keys_error(keys, limit=5):
@@ -776,16 +811,6 @@ def load_hierarchy_from_phrases(store, phrases):
     audio_speaker_dict = load_linked_audio_and_speakers(store, phrases)
     instances_dict.update(audio_speaker_dict)
     return instances_dict
-
-def sample_instances_from_class(store, class_name = 'Phrase', fraction = 0.1):
-    '''randomly sample a fraction of all objects of the given class'''
-    rank = key_helper.CLASS_RANK_MAP[class_name]
-    try: keys = store.rank_to_keys_dict()[rank]
-    except KeyError: keys = []
-    n_sample = max(1, int(len(keys) * fraction))
-    sampled_keys = random.sample(keys, n_sample)
-    sampled_objects = store.load_many(sampled_keys)
-    return {'keys': sampled_keys, 'instances': sampled_objects} 
 
 def items_to_label_index_keys(items):
     label_index_keys = []

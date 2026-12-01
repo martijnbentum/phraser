@@ -27,7 +27,7 @@ def _pause(boundary, ready):
 
 def _worker(store_path, record_path, boundary, ready, pause_after=1):
     '''Block at an actual write or before publishing the applied receipt.'''
-    store = Store(store_path, eager_query_roots=False)
+    store = Store(store_path, prepare_queries=False)
     write_change = changes._write_change
     write_receipt = changes.write_receipt
     writes = 0
@@ -95,7 +95,7 @@ class TestRepairInterruptions(RepairCase):
             if process.poll() is None: process.kill()
             process.communicate(timeout=10)
         with redirect_stdout(io.StringIO()):
-            self.store = Store(store_path, eager_query_roots=False)
+            self.store = Store(store_path, prepare_queries=False)
         self.addCleanup(self.store.close)
 
     def wait_for_boundary(self, process, ready):

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from test_repairs import RepairCase
 
-from phraser import Store
+from phraser import Store, close_stores, open_store
 from phraser.models import Audio, Phone
 from phraser.storage import key_helper, store as store_module, struct_value
 
@@ -155,8 +155,16 @@ class TestLoadedFields(RepairCase):
         self.assertEqual(self.store.load_counter['Phone'], 2)
 
 
+class Cycle:
+    '''An object in a reference cycle, freed only by the cycle collector.'''
+    def __init__(self):
+        self.me = self
+
+
 class TestGarbageCollection(RepairCase):
     def setUp(self):
+        close_stores()
+        gc.unfreeze()
         super().setUp()
         self.addCleanup(gc.enable)
         self.addCleanup(gc.unfreeze)
@@ -170,7 +178,11 @@ class TestGarbageCollection(RepairCase):
         with redirect_stdout(io.StringIO()):
             self.store = Store(self.root / 'store')
 
-    def test_large_load_freezes_and_close_unfreezes(self):
+    def other_store(self):
+        with redirect_stdout(io.StringIO()):
+            return open_store(self.root / 'other')
+
+    def test_large_load_freezes_and_closing_the_last_store_unfreezes(self):
         self.fresh_store()
         self.store.load_many(self.keys)
         self.assertTrue(gc.isenabled())
@@ -178,13 +190,32 @@ class TestGarbageCollection(RepairCase):
         self.store.close()
         self.assertEqual(gc.get_freeze_count(), 0)
 
-    def test_large_preload_freezes_and_close_unfreezes(self):
+    def test_large_preload_freezes_and_closing_the_last_store_unfreezes(self):
         self.fresh_store()
         self.store.preload_class_instances(Phone)
         self.assertTrue(gc.isenabled())
         self.assertGreater(gc.get_freeze_count(), 0)
         self.store.close()
         self.assertEqual(gc.get_freeze_count(), 0)
+
+    def test_opening_and_closing_other_stores_keeps_objects_frozen(self):
+        self.fresh_store()
+        self.store.load_many(self.keys)
+        frozen = gc.get_freeze_count()
+        other = self.other_store()
+        self.assertGreaterEqual(gc.get_freeze_count(), frozen)
+        other.close()
+        self.assertGreaterEqual(gc.get_freeze_count(), frozen)
+        self.store.close()
+        self.assertEqual(gc.get_freeze_count(), 0)
+
+    def test_large_load_collects_earlier_garbage_before_freezing(self):
+        self.fresh_store()
+        gc.disable()
+        garbage = weakref.ref(Cycle())
+        self.assertIsNotNone(garbage())
+        self.store.load_many(self.keys)
+        self.assertIsNone(garbage())
 
     def test_small_load_does_not_freeze(self):
         self.fresh_store()
@@ -204,16 +235,3 @@ class TestGarbageCollection(RepairCase):
         with self.assertRaises(KeyError):
             self.store.load_many(self.keys + [missing])
         self.assertTrue(gc.isenabled())
-
-    def test_new_store_frees_store_dropped_without_close(self):
-        self.fresh_store()
-        self.store.load_many(self.keys)
-        dropped = weakref.ref(self.store)
-        db = self.store.DB
-        self.store = None
-        self.assertIsNotNone(dropped())
-        with redirect_stdout(io.StringIO()):
-            self.store = Store(self.root / 'store')
-        self.assertIsNone(dropped())
-        self.assertEqual(gc.get_freeze_count(), 0)
-        self.assertIsNone(db.env)

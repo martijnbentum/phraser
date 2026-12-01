@@ -257,10 +257,8 @@ class TestStoreBinding(unittest.TestCase):
         self.assertTrue(hasattr(phraser, 'ClosedStoreError'))
         self.assertEqual(phraser.SEGMENT_KEY_LENGTH, 22)
         self.assertIn('SEGMENT_KEY_LENGTH', phraser.__all__)
-        self.assertFalse(
-            hasattr(phraser, 'open_store'),
-            'open_store should no longer be exported from phraser',
-        )
+        self.assertIn('open_store', phraser.__all__)
+        self.assertIn('close_stores', phraser.__all__)
         self.assertFalse(
             hasattr(phraser, 'load_cache'),
             'load_cache should no longer be exported from phraser',

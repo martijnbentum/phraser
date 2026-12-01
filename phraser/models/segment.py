@@ -118,15 +118,6 @@ class Segment:
         self._mfcc = compute_mfcc(self)
         return self._mfcc
 
-    def embedding(self, model_name, layer, collar=500, store=None,
-        fallback=False):
-        '''Load the stored embedding for this segment.
-        See segment_embeddings.get_stored_embedding (requires echoframe).
-        '''
-        from ..segment_embeddings import get_stored_embedding
-        return get_stored_embedding(self, model_name, layer, collar=collar,
-            store=store, fallback=fallback)
-
     @property
     def child_class_name(self):
         if self.child_class is None: return None

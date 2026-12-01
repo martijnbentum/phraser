@@ -29,8 +29,7 @@ def queryset_from_items(items, store = None):
     if store is None:
         store = items[0].store
 
-    # Respect deferred loading when the items already supply their own keys.
-    data = Data(cls, store, eager=store.eager_query_roots)
+    data = Data(cls, store)
 
     # Convert to LMDB keys and restrict
     keys = objects_to_keys(items)
@@ -41,20 +40,21 @@ def queryset_from_items(items, store = None):
     return QuerySet(data)
 
 
-def get_class_object(cls, store, eager=True):
+def get_class_object(cls, store):
     '''Return a store-scoped query object for a class.'''
-    data = Data(cls, store, eager=eager)
+    data = Data(cls, store)
     return QuerySet(data)
 
 class Data:
-    '''handles loading objects of a given class from store'''
-    def __init__(self, cls, store, eager=True):
+    '''handles loading objects of a given class from store; keys come
+    from the store's key lists on first use (Store.prepare_queries loads
+    those up front)'''
+    def __init__(self, cls, store):
         self.cls = cls
         self.store = store
         self.object_type = cls.__name__
         self.rank = key_helper.CLASS_RANK_MAP[self.object_type]
         self._keys = None
-        if eager: self._get_keys()
 
     @property
     def keys(self):

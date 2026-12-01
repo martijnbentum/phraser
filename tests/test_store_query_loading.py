@@ -33,7 +33,7 @@ class TestStoreQueryLoading(RepairCase):
 
     def test_default_still_loads_query_keys_at_open(self):
         self.reopen()
-        self.assertTrue(self.store.eager_query_roots)
+        self.assertTrue(hasattr(self.store, '_rank_to_keys_dict'))
         with patch.object(self.store.DB, 'rank_to_keys_dict') as scan:
             keys = self.store.phones._data.keys
         scan.assert_not_called()
@@ -41,7 +41,7 @@ class TestStoreQueryLoading(RepairCase):
 
     def test_opt_out_defers_scan_until_query_evaluation(self):
         with patch.object(DB, 'rank_to_keys_dict', side_effect=AssertionError):
-            self.reopen(eager_query_roots=False)
+            self.reopen(prepare_queries=False)
             loaded = self.store.load(self.phone.key)
             self.assertEqual(loaded.label, '')
             query = self.store.phones.filter(label='a')
@@ -58,7 +58,7 @@ class TestStoreQueryLoading(RepairCase):
         self.assertEqual(read.call_count, 1)
 
     def test_explicit_refresh_scans_even_when_loading_is_deferred(self):
-        self.reopen(eager_query_roots=False)
+        self.reopen(prepare_queries=False)
         scan = self.store.DB.rank_to_keys_dict
         with patch.object(self.store.DB, 'rank_to_keys_dict',
             wraps=scan) as read:
@@ -66,10 +66,8 @@ class TestStoreQueryLoading(RepairCase):
             self.assertEqual(len(self.store.phones), 2)
         self.assertEqual(read.call_count, 1)
 
-    def test_sampling_and_store_display_can_request_keys(self):
-        self.reopen(eager_query_roots=False, fraction=1)
-        self.assertEqual(self.store.fraction, 1)
-        self.assertIsNotNone(self.store.get_cached(self.phone.key))
+    def test_store_display_can_request_keys(self):
+        self.reopen(prepare_queries=False)
         self.assertIn('Phone', str(self.store))
         self.assertEqual(len(self.store.phones), 2)
 
@@ -98,7 +96,7 @@ class TestStoreQueryLoading(RepairCase):
             self.assertEqual(len(self.store.phones.filter(flags=1)), 0)
 
     def test_lazy_apply_and_rollback_do_not_initialize_keys(self):
-        self.reopen(eager_query_roots=False)
+        self.reopen(prepare_queries=False)
         path = self.update_plan(flags=1)
         with patch.object(self.store.DB, 'rank_to_keys_dict',
             side_effect=AssertionError):
@@ -120,7 +118,7 @@ class TestStoreQueryLoading(RepairCase):
             self.assertEqual(len(self.store.phones.filter(label='b')), 0)
 
     def test_deletion_and_rollback_rebuild_membership(self):
-        self.reopen(eager_query_roots=False)
+        self.reopen(prepare_queries=False)
         with self.store.DB.env.begin() as txn:
             plan = create_change_plan(self.store, txn, 'delete phone')
             plan_delete(plan, self.store, txn, self.phone.key)

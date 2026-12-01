@@ -118,9 +118,9 @@ Every segment is constructed with its identity: `label`, `start`, `end`,
 nothing is written until an explicit save.
 
 ```python
-from phraser import Audio, Phrase, Word, Syllable, Phone, Speaker, Store
+from phraser import Audio, Phrase, Word, Syllable, Phone, Speaker, open_store
 
-store = Store("/path/to/lmdb")
+store = open_store("/path/to/lmdb")
 audio = store.create(Audio, filename="example.wav")
 speaker = store.create(Speaker, name="spk1", dataset="demo")
 
@@ -132,24 +132,40 @@ syllable = store.create(Syllable, label="he", start=0, end=250, **identity)
 phone = store.create(Phone, label="h", start=0, end=100, **identity)
 ```
 
-### Defer query-root loading
+### Open a store
 
-`Store(path)` keeps `eager_query_roots=True`: opening scans the main keys to
-populate roots such as `store.words` and `store.phones`. For work on known
-keys, opt out explicitly:
+A process has at most one `Store` per path. `open_store(path)` returns the
+store that is already open for that path (with everything it has loaded),
+or opens it; `Store(path)` opens a new store and raises if the path is
+already open in this process.
 
 ```python
-store = Store('/path/to/lmdb', eager_query_roots=False)
-phone = store.load(phone_key)  # direct read, no whole-store key scan
-phones = store.phones.filter(label='a')  # constructing a query does not scan
-list(phones)  # evaluating it initializes the root key collections
+from phraser import close_stores, open_store
+
+store = open_store('/path/to/lmdb')    # ready to query
+same = open_store('/path/to/lmdb')     # the same object, nothing reloads
 ```
 
-This defers key loading, not model-object loading. `repr(store)` is cheap;
-`str(store)` requests database counts and can trigger the scan. An explicit
-`fraction` requests sampling and also needs key loading. Calling
-`store.refresh_query_roots()` explicitly always rebuilds key collections,
-even with deferred loading. General save/load behavior is unchanged.
+By default opening also loads the key lists of all classes, so the first
+query does not wait for the key scan. For work on known keys, skip it:
+
+```python
+store = open_store('/path/to/lmdb', prepare_queries=False)
+phone = store.load(phone_key)  # direct read, no whole-store key scan
+list(store.phones.filter(label='a'))  # the first query loads the key lists
+```
+
+`prepare_queries=True` (the default) on a store that is already open loads
+its key lists if they are not loaded yet; `False` never undoes it. Only key
+loading is deferred, not model-object loading. `repr(store)` is cheap;
+`str(store)` requests database counts and can trigger the scan.
+`store.refresh_query_roots()` always rebuilds the key lists.
+
+`store.close()` closes the store for every user of it; `open_store(path)`
+opens it again. `close_stores()` closes all open stores. Large loads
+(`load_many`, `preload_class_instances`) freeze the loaded objects so later
+garbage collections skip them; they become collectable again when the last
+open store closes.
 
 ### Stage and save a phrase tree
 
@@ -176,10 +192,10 @@ suppresses individual constructor/link writes so the loader can build all
 later.
 
 ```python
-from phraser import Store
+from phraser import open_store
 from phraser import textgrids
 
-store = Store("/path/to/lmdb")
+store = open_store("/path/to/lmdb")
 items = textgrids.textgrid_filename_to_database_objects(
     "example.TextGrid",
     audio=audio,
@@ -422,33 +438,9 @@ print(audio)
 
 ### Access stored embeddings
 
-Segments (`Word`, `Syllable`, `Phone`, `Phrase`) can load their stored
-hidden-state embeddings from an [`echoframe`](https://github.com/martijnbentum/echoframe)
-store. Bind the echoframe store once with
-`echoframe_store.attach_phraser_store(source_id, phraser_store)`, then call
-`segment.embedding(...)`:
-
-```python
-# echoframe_store.attach_phraser_store('cgn-main', store) sets the binding
-
-word = store.words.get(label="hello")
-embedding = word.embedding("wav2vec2", layer=7)   # echoframe Embedding
-embedding.data                                    # the hidden states
-```
-
-`embedding(model_name, layer, collar=500, store=None, fallback=False)` uses the
-echoframe store bound to the segment's phraser store, or an explicit
-`store=...` override. When `fallback=True` and nothing is stored for the
-segment itself, it walks ancestors (e.g. `phone -> syllable -> word ->
-phrase`) and returns the nearest ancestor embedding sliced to the segment as a
-`SlicedEmbedding`:
-
-```python
-phone.embedding("wav2vec2", layer=7, fallback=True)   # sliced from an ancestor
-```
-
-This is a read-only accessor for already-stored hidden states; the
-compute-and-store path lives in `phraser.segment_embeddings`.
+Stored hidden-state embeddings of segments are read through
+[`echoframe`](https://github.com/martijnbentum/echoframe), which links its
+records to phraser keys; phraser itself does not depend on echoframe.
 
 ### Extract MFCC features
 
@@ -549,9 +541,9 @@ The underlying helpers (`get_phone_features`, `get_feature_vector`,
 ## Copy recording materials to another store
 
 ```python
-from phraser import Store, copy_audio_materials
+from phraser import copy_audio_materials, open_store
 
-source = Store(path='/path/to/source')
+source = open_store('/path/to/source')
 goal = copy_audio_materials(audio_keys, '/path/to/experiment/phraser_store',
     source_store=source)
 # Work with goal.audios, goal.words, etc.; the caller owns both stores.

@@ -78,6 +78,7 @@ findings remain available, including the original excess in milliseconds.
 - Rich evidence summaries and additional historical-comparison views.
 - Detailed byte-check timing, RAM optimization and concurrent-writer handling.
 
-Store loading and repair refresh are now implemented separately: the default
-remains `eager_query_roots=True`, with an explicit `False` opt-out. In-place
+Store loading and repair refresh are now implemented separately: opening
+loads the key lists by default (`prepare_queries=True`), with an explicit
+`False` opt-out. In-place
 repairs reuse valid main-key collections while clearing model caches.
