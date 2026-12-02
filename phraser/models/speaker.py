@@ -8,9 +8,6 @@ from . import store_access
 class Speaker:
     IDENTITY_FIELDS= {'name', 'dataset'}
     DB_FIELDS = {'name', 'dataset','identifier'}
-    # attributes that cache lists of related objects; Store.close removes
-    # them to break reference cycles (see store._unlink_objects)
-    CACHED_RELATION_LISTS = ('_audios', '_phrases')
     METADATA_FIELDS = {'gender_code', 'age', 'language', 'dialect', 'region'}
 
     flags = 0

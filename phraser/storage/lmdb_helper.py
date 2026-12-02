@@ -243,9 +243,11 @@ class DB:
         A plain loop over the cursor with no other per-key work; this
         matters with tens of millions of keys.
         '''
+        db = self.db['main']
         d = {k:[] for k in key_helper.RANK_CLASS_MAP.keys()}
         with self.env.begin() as txn:
-            cursor = txn.cursor(db = self.db['main'])
+            print(f"Scanning {txn.stat(db)['entries']:,} keys...", flush=True)
+            cursor = txn.cursor(db = db)
             for key in cursor.iternext(keys=True, values=False):
                 d[key[9]].append(key)
         return d

@@ -160,10 +160,7 @@ loading is deferred, not model-object loading. `repr(store)` is cheap;
 `store.refresh_query_roots()` always rebuilds the key lists.
 
 `store.close()` closes the store for every user of it; `Store(path)` opens
-it again. `close_stores()` closes all open stores. Large loads
-(`load_many`, `preload_class_instances`) freeze the loaded objects so later
-garbage collections skip them; they become collectable again when the last
-open store closes.
+it again. `close_stores()` closes all open stores.
 
 ### Stage and save a phrase tree
 

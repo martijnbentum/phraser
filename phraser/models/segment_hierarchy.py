@@ -233,5 +233,4 @@ Word.parent_class = Phrase
 Syllable.child_class = Phone
 Syllable.parent_class = Word
 Phone.child_class = None
-Phone.CACHED_RELATION_LISTS = ()# no children: holds no lists
 Phone.parent_class = Syllable

@@ -576,7 +576,7 @@ def _can_reuse_query_keys(store, plan, transaction_id):
 
 
 def _refresh_store(store, reuse_keys):
-    store.clear_cache()
+    store._cache.clear()
     store._classes_loaded.clear()
     if not reuse_keys:
         store.refresh_query_roots()

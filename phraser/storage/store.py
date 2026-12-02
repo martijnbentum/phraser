@@ -1,4 +1,3 @@
-import contextlib
 import gc
 import inspect
 import keyword
@@ -19,7 +18,7 @@ from . import save_validation
 from . import struct_value
 from .struct_helper import CLASS_RANK_MAP, RANK_CLASS_MAP
 
-# load_many pauses garbage collection above this many keys
+# loads of more uncached keys than this pause garbage collection
 _GC_PAUSE_MIN = 100_000
 # open stores in this process: resolved path -> Store (one per path)
 _OPEN_STORES = {}
@@ -82,7 +81,7 @@ class Store:
         self._cache = {}      # key:bytes → object
         try: self._init_state(prepare_queries)
         except BaseException:
-            self._close()
+            self.close()
             raise
         print(f'Store loaded in {time.time() - t:.2f} seconds')
 
@@ -102,15 +101,6 @@ class Store:
         self._classes_loaded = {}
         self._register_default_classes()
         if prepare_queries: self.prepare_queries()
-
-    def __getattr__(self, name):
-        '''Query roots (store.phones, ...) of a closed store: raise
-        ClosedStoreError; close() drops them (see _close).'''
-        attributes = self.__dict__
-        roots = attributes.get('relations_to_class_map', {})
-        is_root = name in roots or name == '_query_roots'
-        if is_root and attributes.get('closed'): self._ensure_open()
-        raise AttributeError(name)
 
     def __repr__(self):
         m = f'<{R}Store{RE} {B}path{RE} {self.path} | '
@@ -311,10 +301,7 @@ class Store:
         objects, count the saves.'''
         for obj, key in zip(objs, keys):
             stamp_persisted_identity(obj, key)
-        cache = self._cache
-        replaced = [cache[key] for key in keys if key in cache]
-        _release_evicted(replaced, keep=objs)
-        cache.update(zip(keys, objs))
+        self._cache.update(zip(keys, objs))
         for obj, key in zip(objs, keys):
             self.save_counter[obj.object_type] += 1
             if key not in self.save_key_counter:
@@ -373,8 +360,8 @@ class Store:
         self.DB.replace_many(old_keys, old_label_keys, keys, values,
             label_keys)
         written = set(keys)
-        removed = [key for key in old_keys if key not in written]
-        self._evict(removed, keep=segments)
+        for key in old_keys:
+            if key not in written: self._cache.pop(key, None)
         self._finalize_batch(segments, keys)
 
     def _handle_label_links(self, objs):
@@ -383,22 +370,6 @@ class Store:
         label_index_keys = items_to_label_index_keys(objs)
         if label_index_keys:
             self.DB.write_many_label_index_links(label_index_keys)
-
-    def _evict(self, keys, keep=()):
-        '''Remove keys from the cache. While objects are frozen, first
-        remove the cached relation lists of the evicted objects: frozen
-        reference cycles are never collected (see close). Objects in keep
-        stay in use (cached again under another key) and keep their links.
-        '''
-        cache = self._cache
-        evicted = [cache.pop(key) for key in keys if key in cache]
-        _release_evicted(evicted, keep)
-
-    def clear_cache(self):
-        '''Empty the cache (see _evict); loaded objects are reloaded from
-        the database on next use.'''
-        _release_evicted(list(self._cache.values()))
-        self._cache.clear()
 
     def get_cached(self, key):
         '''Return the already-loaded object for key, or None.
@@ -428,15 +399,9 @@ class Store:
         bulk loading is much faster than loading one by one because it
         minimizes LMDB hits.
         garbage collection is disabled if loading more than 100,000 objects
-        to speed up loading further; afterwards all objects are frozen
-        (gc.freeze) so later collections skip them. close() unfreezes them.
+        to speed up loading further
         '''
         self._ensure_open()
-        if len(keys) <= _GC_PAUSE_MIN: return self._load_many(keys)
-        with _gc_paused(): return self._load_many(keys)
-
-    def _load_many(self, keys):
-        '''load_many without the garbage collection handling.'''
         if len(keys) == 0: return []
         if len(keys) == 1: return [self.load(keys[0])]
         start = time.time()
@@ -452,20 +417,28 @@ class Store:
 
     def _cache_uncached(self, keys):
         '''Load and cache the objects of unique keys not yet cached
-        (used by _load_many and preload_class_instances).
+        (used by load_many and preload_class_instances). Garbage collection
+        is paused for large loads: it would rescan the growing set of new
+        objects many times.
         '''
         cache = self._cache
         keys = [key for key in keys if key not in cache]
         if not keys: return
-        values = self.DB.load_many(keys = keys)
-        missing = [key for key, value in zip(keys, values) if value is None]
-        if missing: raise missing_keys_error(missing)
-        counter = self.load_counter
-        for key, value in zip(keys, values):
-            obj = value_key_to_instance(self, value, key)
-            obj._store = self
-            cache[key] = obj
-            counter[obj.object_type] += 1
+        pause_gc = len(keys) > _GC_PAUSE_MIN and gc.isenabled()
+        if pause_gc: gc.disable()
+        try:
+            values = self.DB.load_many(keys = keys)
+            pairs = zip(keys, values)
+            missing = [key for key, value in pairs if value is None]
+            if missing: raise missing_keys_error(missing)
+            counter = self.load_counter
+            for key, value in zip(keys, values):
+                obj = value_key_to_instance(self, value, key)
+                obj._store = self
+                cache[key] = obj
+                counter[obj.object_type] += 1
+        finally:
+            if pause_gc: gc.enable()
 
     def label_to_instances(self, label, object_type):
         '''Return all instances of object_type whose label matches label.
@@ -493,7 +466,7 @@ class Store:
         label_keys = self._stored_label_index_keys(keys)
         self.DB.delete_many_label_index_links(label_keys)
         self.DB.delete_many(keys)
-        self._evict(keys)
+        for key in keys: self._cache.pop(key, None)
 
     def update(self, old_key, obj):
         '''Replace the row at old_key with obj, which may have a new key,
@@ -505,7 +478,7 @@ class Store:
         value = struct_value.pack_instance(obj)
         delete_keys = [old_key] if old_key != key else []
         self._overwrite_rows([obj], [key], [value], delete_keys)
-        self._evict([old_key], keep=[obj])
+        self._cache.pop(old_key, None)
         self._finalize_batch([obj], [key])
             
     def rank_to_keys_dict(self, update = False):
@@ -539,9 +512,7 @@ class Store:
         if class_name in self._classes_loaded: return
         keys = self.rank_to_keys_dict().get(rank, [])
         self._ensure_open()
-        if len(keys) <= _GC_PAUSE_MIN: self._cache_uncached(keys)
-        else:
-            with _gc_paused(): self._cache_uncached(keys)
+        self._cache_uncached(keys)
         duration = time.time() - start
         m = f'Loaded all objects of class: {cls.__name__}'
         m += f', in {duration:.2f} seconds.'
@@ -557,43 +528,19 @@ class Store:
         self.DB.open()
         _OPEN_STORES[self._path_key] = self
         self.closed = False
-        self.attach_query_roots()
 
     def close(self):
         '''Close the underlying LMDB environment and clear the cache, for
         every user of this store. After closing, the store can no longer
         load or save objects; Store(path) opens it again.
         Afterwards the registry no longer keeps it alive.
-        When no store is left open, objects frozen by large loads become
-        collectable again. While other stores stay open, frozen objects are
-        never collected, so close first removes the cached lists of related
-        objects (children, phrases, ...) of this store's loaded objects,
-        which breaks their reference cycles; they are then freed by
-        reference counting once nothing else refers to them.
         '''
-        if self.closed: return
-        unlink = len(_OPEN_STORES) > 1 and gc.get_freeze_count() > 0
-        if unlink: _unlink_objects(self._cache.values())
-        self._close()
-        if not _OPEN_STORES: gc.unfreeze()
-
-    def _close(self):
-        '''Close the LMDB environment, leave the registry of open stores and
-        drop what the store holds: cache, key lists and query roots (which
-        hold key lists and loaded objects).'''
         self.DB.close()
         self._cache.clear()
+        self._classes_loaded = {}
         self.closed = True
         if _OPEN_STORES.get(self._path_key) is self:
             del _OPEN_STORES[self._path_key]
-        self.__dict__.pop('_rank_to_keys_dict', None)
-        self.__dict__.pop('_rank_to_keys_transaction_id', None)
-        self._classes_loaded = {}
-        # query roots refer back to the store; that cycle would keep a
-        # frozen store alive. open() attaches them again
-        for attr in getattr(self, 'relations_to_class_map', {}):
-            self.__dict__.pop(attr, None)
-        self.__dict__.pop('_query_roots', None)
 
     def is_open(self):
         '''return True if the store's LMDB env is open'''
@@ -606,9 +553,8 @@ class Store:
                 'Store is closed. Call Store(path) to reopen it.')
 
     def __del__(self):
-        '''Close the LMDB environment when the store is garbage collected;
-        no gc.unfreeze here, as this can run during a collection.'''
-        try: self._close()
+        '''Close the LMDB environment when the store is garbage collected.'''
+        try: self.close()
         except Exception: pass
             
             
@@ -739,49 +685,12 @@ def _dict_loader(cls, object_type, names):
     return load
 
 
-def _release_evicted(objs, keep=()):
-    '''Unlink objects dropped from a cache while objects are frozen, so
-    their reference cycles free by reference counting (see Store._evict).'''
-    if not objs or not gc.get_freeze_count(): return
-    keep = set(map(id, keep))
-    _unlink_objects([obj for obj in objs if id(obj) not in keep])
-
-
-def _unlink_objects(objs):
-    '''Remove the cached lists of related objects (CACHED_RELATION_LISTS,
-    e.g. phrase._children), which breaks every reference cycle between
-    loaded objects: the links back up (word._parent, phrase._audio) form
-    no cycle on their own. Phones hold no lists and are skipped by class.
-    Does not touch obj.__dict__: that would build a dict for every object
-    (attributes are stored inline).'''
-    for obj in objs:
-        for name in getattr(type(obj), 'CACHED_RELATION_LISTS', ()):
-            if hasattr(obj, name): delattr(obj, name)
-
-
 def _check_not_open(path_key):
     '''Raise if this process already has a store open for path_key.'''
     if path_key not in _OPEN_STORES: return
     m = f'another store is open for {path_key} in this process; '
     m += 'use Store(path) to get it'
     raise ValueError(m)
-
-
-@contextlib.contextmanager
-def _gc_paused():
-    '''Pause garbage collection for a large load, then freeze all objects
-    so later collections skip them; restore the previous gc state.
-    Collects first, so garbage that exists before the load (also from
-    other libraries) is not frozen with it; frozen objects are skipped,
-    so this only scans what was allocated since the last freeze.
-    Unfrozen again when the last open store closes (Store.close).'''
-    gc.collect()
-    gc_was_enabled = gc.isenabled()
-    gc.disable()
-    try: yield
-    finally:
-        gc.freeze()
-        if gc_was_enabled: gc.enable()
 
 
 def missing_keys_error(keys, limit=5):
@@ -815,18 +724,6 @@ def _stamp_speaker(obj):
     
 
 
-def collect_attribute_keys(objs, attr_name):
-    '''Given a list of objects, return a flat list of the specified attribute keys
-    e.g., 'audio_key', 'speaker_key'.
-    '''
-    keys = []
-    append = keys.append  # local binding for speed
-    for obj in objs:
-        key = getattr(obj, attr_name, None)
-        if key is not None:
-            append(key)
-    return keys
-
 def load_phrase_descendants(store, phrases):
     '''Bulk load the persisted descendants the given phrases own.
     Candidates come from time-range scans and are loaded in one call;
@@ -856,35 +753,6 @@ def _phrase_child_keys(store, phrases, class_name):
         keys.extend(store.DB.instance_to_child_keys(phrase, class_name))
     return list(dict.fromkeys(keys))
 
-
-def load_linked_audio_and_speakers(store, objs):
-    '''based on a list of objects with audio_key and speaker_key attributes,
-    load all linked audio and speaker objects in bulk.
-    '''
-    audio_keys   = collect_attribute_keys(objs, 'audio_key')
-    speaker_keys = collect_attribute_keys(objs, 'speaker_key')
-
-    # dedupe (optional)
-    audio_keys   = list(set(audio_keys))
-    speaker_keys = list(set(speaker_keys))
-
-    audios   = store.load_many(audio_keys)
-    speakers = store.load_many(speaker_keys)
-    d = {}
-    d['Audio']   = {'keys': audio_keys,   'instances': audios}
-    d['Speaker'] = {'keys': speaker_keys, 'instances': speakers}
-    return d
-
-
-def load_hierarchy_from_phrases(store, phrases):
-    '''load words, syllables, phones, audios, and speakers linked to 
-    the list of phrases in bulk per class
-    this avoids repeated LMDB hits when loading linked objects per phrase
-    '''
-    instances_dict =  load_phrase_descendants(store, phrases)
-    audio_speaker_dict = load_linked_audio_and_speakers(store, phrases)
-    instances_dict.update(audio_speaker_dict)
-    return instances_dict
 
 def items_to_label_index_keys(items):
     label_index_keys = []

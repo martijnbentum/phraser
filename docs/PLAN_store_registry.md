@@ -38,46 +38,65 @@ Tags on phraser:
   registry; `Store(path)` then opens a new instance. `close_stores()`
   closes all.
 - The registry keeps open stores alive: `store = None` / `del store` does
-  not free a store; `close()` does.
+  not free a store; `close()` removes the registry reference. Materialized
+  query roots can still retain loaded objects while the Store is referenced.
 - Removed: `fraction`, `eager_query_roots`, `verbose=` (now an attribute),
   `open_store`, `Segment.embedding`, `phraser/segment_embeddings.py`, the
   `echoframe_store` back-reference.
-- gc: a load of more than `_GC_PAUSE_MIN` (100,000) keys collects, pauses gc,
-  then freezes all objects (`gc.freeze`). Freezing is process-wide;
-  `gc.unfreeze()` runs only when the last open store closes.
+- gc: a load of more than `_GC_PAUSE_MIN` (100,000) uncached keys pauses
+  gc and restores its previous state afterwards, as before the speed-ups.
+  No collect, no `gc.freeze`.
+- `close()` closes the LMDB environment, clears the cache, resets
+  `_classes_loaded` (so `preload_class_instances` after `close()` +
+  `open()` loads again) and leaves the registry.
 
-### Close and cache eviction
+### Review note: close and query caches (2026-12-02)
 
-While other stores stay open, frozen objects are never collected, so a
-closed store's reference cycles (loaded objects linked through
-`_children` / `_parent`, store and query roots) stayed in memory until the
-last store closed. `close()` now:
+Stores are typically populated once with transcription metadata, possibly
+cleaned up, then mostly read. Continuous editing is not the expected use.
+Stale query results after `close()` + `open()` when another store changed
+the database are therefore a minor edge case, not a reason to restore the
+previous lifecycle machinery. Keep the simplified implementation.
 
-- removes the cached lists of related objects (`CACHED_RELATION_LISTS`,
-  declared on `Audio`, `Speaker`, `Segment`; `()` on `Phone` and `Marker`),
-  only when other stores are open and objects are frozen
-  (`store._unlink_objects`, never reads `obj.__dict__`: that builds a dict
-  per object, 23 s for CV French);
-- drops the key lists and query roots (`store.phones` on a closed store
-  raises `ClosedStoreError`; `open()` attaches them again);
-- resets `_classes_loaded`, so `preload_class_instances` after
-  `close()` + `open()` loads again.
+Memory retention is a separate concern: materialized query roots can keep
+loaded objects alive after `close()` even after garbage collection, while
+the Store object remains referenced. Only add small query-cache cleanup on
+`close()` if releasing that memory while retaining the Store object becomes
+a required use case; rebuild query roots on `open()` if that cleanup is
+added. This does not require restoring GC freezing or relation unlinking.
 
-Every other removal from the cache goes through `Store._evict(keys, keep)`
-or `Store.clear_cache()` (delete, update, tree replacement, objects replaced
-under the same key on save, marker bulk delete, repair refresh,
-`store_copy`); while objects are frozen these unlink the evicted objects
-the same way, except objects that stay cached under another key.
+### gc.freeze (removed)
+
+Tags `load-speedup-2` to `shared-store-registry` froze all objects after a
+large load. Frozen reference cycles are never collected, which required
+removing cached relation lists (`_children`, `_phrases`, ...) on close and
+on every cache eviction. That removal also dropped staged, unsaved
+children: with objects frozen, `replace_children` followed by a cache
+clear (repair refresh, `store_copy`) gave the persisted tree back. Freezing
+also froze unrelated objects of the process until the last store closed.
+
+What freezing bought (`bench_gc.py`, 10M CGN phones, then 20M long-lived
+allocations):
+
+| gc handling | load | later workload | longest gc pause |
+|---|---|---|---|
+| freeze | 48.9 s | 19.4 s | 2.5 s |
+| pause during load | 54.3 s | 60.4 s | 8.2 s |
+| none | 95.0 s | 48.1 s | 6.8 s |
+
+Python 3.12. On Python 3.14 (3M words, local) the later workload is about
+the same with or without freezing; a full collection over 3M loaded
+objects takes 1.3 s.
 
 `store.path` and the LMDB environment use the canonical path (the registry
 key), so `open()` after a change of working directory reopens the same
 database.
 
 Tests: `tests/test_store_load_builder.py` (`TestGarbageCollection`),
-`tests/test_store_registry.py`; 660 tests pass.
+`tests/test_store_registry.py`; 652 tests pass.
 
 ### Measurements (fancypants, Python 3.12, copies in
-`/scratch/mbentum/bench_load_20261201/stores/`)
+`/scratch/mbentum/bench_load_20261201/stores/`; taken with gc.freeze)
 
 | | d55b81b (`load-speedup-3`) | `shared-store-registry` |
 |---|---|---|
@@ -85,14 +104,6 @@ Tests: `tests/test_store_load_builder.py` (`TestGarbageCollection`),
 | open CGN, CV English, CV French in one process | 20.9 / 48.7 / 69.3 s | 15.0 / 7.1 / 2.4 s |
 | reopen CV French after close, others open | 53.4 s | 2.3 s |
 | workload after closing one store | 122.9 s | 26.5 s |
-
-Close fix, closing one store while the others stay open, 100k phrases
-navigated (`children`, `parent`):
-
-| | without fix | with fix |
-|---|---|---|
-| close CGN | 34.0 s, 11.5 GB RSS after | 46.6 s (unlink pass 10.3 s), 7.2 GB RSS after |
-| close CV French | 2.6 s, ~0.9M objects left frozen | 8.4 s, none left |
 
 Checksums of every 1000th object per class are identical to d55b81b for
 CGN, CV English and CV French. Loading in threads is not faster (3.12:
