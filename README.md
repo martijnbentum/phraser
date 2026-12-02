@@ -162,6 +162,10 @@ loading is deferred, not model-object loading. `repr(store)` is cheap;
 `store.close()` closes the store for every user of it; `Store(path)` opens
 it again. `close_stores()` closes all open stores.
 
+Open stores before starting threads: `Store(path)` is not safe for a
+concurrent first open of the same path from several threads (lookup and
+open are separate steps), and there is no lock.
+
 ### Stage and save a phrase tree
 
 On a `Segment`, only `save` and `delete` touch the database; every other

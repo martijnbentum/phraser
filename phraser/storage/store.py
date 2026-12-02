@@ -44,6 +44,9 @@ class Store:
     (store = None, del store) does not free its memory or close its LMDB
     environment. Call store.close() or close_stores() for that.
 
+    Open stores before starting threads: a concurrent first open of one
+    path from several threads is not safe (no lock).
+
     Barebones LMDB-backed store with:
     - safe caching
     - no nested pickles
