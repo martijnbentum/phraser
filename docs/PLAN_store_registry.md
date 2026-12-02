@@ -9,10 +9,11 @@ Backward compatibility is not a goal: all three repos have one user.
 ## State
 
 phraser: done, on `main` (519350c, version 0.3.44, pushed with tags).
-echoframe and fiemrok: not started (see "Steps"). Both install
-phraser from GitHub at a pinned commit (echoframe `uv.lock`, fiemrok
-`fiemrok_env` at 6b7a73c), so they run the old phraser until it is
-upgraded there; upgrade it only together with their step.
+echoframe: done, pinned to phraser tag `before-echoframe-alignment`
+(f29b2b6) and tagged `echoframe-alignment-complete`. fiemrok: not
+started; it installs phraser from GitHub at a pinned commit
+(`fiemrok_env` at 6b7a73c), so it runs the old phraser until it is
+upgraded there; upgrade it only together with its step.
 
 Tags on phraser:
 

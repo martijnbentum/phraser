@@ -8,7 +8,7 @@ every repo that imports phraser, and defines one way to use the shared
 
 | repo | git | phraser pin | state | breaks on phraser main |
 |---|---|---|---|---|
-| echoframe | `main`, clean | uv.lock 5e4b4c9 (0.2.77) | active | registry, attach/back-reference, tests |
+| echoframe | `main` | `before-echoframe-alignment` (f29b2b6) | active | migrated (tag `echoframe-alignment-complete`) |
 | fiemrok | `repo/` on `main`, docs dirty | `fiemrok_env` 6b7a73c (0.3.13) | active | `stores.py`, `lv_stores.py`, tests |
 | decomposition | `main`, clean | unpinned | active | `eager_query_roots=` (vowels.py:54,75; vowel_embeddings.py:52) |
 | codevectors | `repo/` on `main`, clean | unpinned | active | `models.open_store` (repo/stores.py:5) |
@@ -18,8 +18,9 @@ every repo that imports phraser, and defines one way to use the shared
 | junk | not git | none | scratch | nothing; old phraser clones only |
 
 Changes in phraser between the pins and main: see the API table in
-"Reference" below. Stored LMDB data has the same binary format from
-5e4b4c9 to main; no store needs a rebuild. Semantic repairs
+"Reference" below. No store needs a rebuild for main. phraser 5e4b4c9
+cannot read the current CGN store (key scan raises `KeyError: 6` on a
+class rank it does not know); 6b7a73c and main can. Semantic repairs
 (`scripts/migrate_overlap.py`; for CGN AWD `scripts/fix_syllable_labels.py`)
 are a separate, per-store decision: the installed phraser revision does
 not show whether a given LMDB copy already received them. Check the data
@@ -90,9 +91,8 @@ membership). Step 6 and each second-wave change compare against it.
 
 ### 0. phraser (core edits; agree each first)
 
-- Add `phraser.corpora.common_voice` to `[tool.setuptools] packages`; a
-  non-editable install at main lacks it. Verify by importing it from a
-  built wheel in a clean environment.
+- Done: `phraser.corpora.common_voice` is in `[tool.setuptools]
+  packages` (checked in a built wheel).
 - Output on open (separate change): `storage/lmdb_helper.py:249` prints
   `Scanning N keys...` on every key scan and `storage/store.py:85` prints
   `Store loaded in ...` on every open; both behind `store.verbose`, or
@@ -116,10 +116,10 @@ membership). Step 6 and each second-wave change compare against it.
     `Store`/`DB`; would replace overview's raw read-only snapshot path.
   - public `TokenFilters` / `filter_candidates` (decomposition imports
     them from `phraser.sampling._selection`).
-- Local `main` is 2 commits ahead of `origin/main` (0b3e3fa, e84c940).
-  Push, then tag the result (e.g. `v0.4.0`) as the pin for all
-  downstream repos; downstream locks resolve from GitHub, not the local
-  checkout.
+- Done: main pushed and tagged `before-echoframe-alignment` (f29b2b6,
+  0.3.48), the pin for all downstream repos; downstream locks resolve
+  from GitHub, not the local checkout. The thread constraint is
+  documented in the README and the `Store` docstring.
 
 ### 0b. Contract test (phraser + echoframe, before any other repo)
 
@@ -138,7 +138,14 @@ Release order: phraser tag pushed; echoframe pinned to it, tested and
 pushed; then consumers pin both and record both resolved revisions. The
 remaining repos migrate only against this tested pair.
 
-### 1. echoframe
+Done (echoframe `tests/test_shared_phraser_store.py` and the real-data
+check in the echoframe plan, step 6). Tested pair: phraser
+`before-echoframe-alignment` (f29b2b6) and echoframe
+`echoframe-alignment-complete` (985e343). Consumers pin echoframe by that tag; a
+consumer that also declares phraser uses the identical URL
+`phraser @ git+https://github.com/martijnbentum/phraser.git@before-echoframe-alignment`.
+
+### 1. echoframe (done)
 
 Detailed plan: `echoframe/docs/PLAN_shared_phraser_store.md`. In short:
 `PhraserStoreRegistry` keeps only the `source_id -> path` mapping;
