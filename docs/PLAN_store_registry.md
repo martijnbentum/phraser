@@ -8,16 +8,25 @@ Backward compatibility is not a goal: all three repos have one user.
 
 ## State
 
-| branch | commit | content | merged / pushed |
-|---|---|---|---|
-| `main` | d55b81b | | pushed |
-| `faster-load` | ef64610 | generated per-class loaders, plain key scan | no |
-| `store-registry` | 66ffa19 | shared stores, on top of `faster-load` | no |
+phraser: done, on `main` (519350c, version 0.3.44, pushed with tags).
+echoframe and fiemrok: not started (steps 1 and 2 below). Both install
+phraser from GitHub at a pinned commit (echoframe `uv.lock`, fiemrok
+`fiemrok_env` at 6b7a73c), so they run the old phraser until it is
+upgraded there; upgrade it only together with their step.
 
-`store-registry` working tree also holds the close fix (step 1), not yet
-committed.
+Tags on phraser:
 
-### phraser API on `store-registry`
+| tag | commit | state |
+|---|---|---|
+| `pre-load-speedup` | b97e534 | before the load speed-ups |
+| `load-speedup-1-structs` | f5039db | record and key structs prepared once |
+| `load-speedup-2-one-pass-gc-freeze` | 49671f2 | objects built in one pass; gc paused and frozen in large loads |
+| `load-speedup-3-preload-getmulti` | b3aad49 | preload without result bookkeeping; `getmulti` |
+| `load-speedup-4-generated-loader` | 2da392a | one generated loader per class |
+| `load-speedup-5-key-scan` | ef64610 | plain cursor loop for key lists |
+| `shared-store-registry` | 519350c | one shared Store per path per process |
+
+### phraser API
 
 - `Store(path, prepare_queries=True)` returns the store already open for
   `path` in this process (`store._OPEN_STORES`, keyed by the resolved path),
@@ -37,7 +46,7 @@ committed.
   then freezes all objects (`gc.freeze`). Freezing is process-wide;
   `gc.unfreeze()` runs only when the last open store closes.
 
-### Close fix (uncommitted)
+### Close and cache eviction
 
 While other stores stay open, frozen objects are never collected, so a
 closed store's reference cycles (loaded objects linked through
@@ -70,7 +79,7 @@ Tests: `tests/test_store_load_builder.py` (`TestGarbageCollection`),
 ### Measurements (fancypants, Python 3.12, copies in
 `/scratch/mbentum/bench_load_20261201/stores/`)
 
-| | `main` | `store-registry` |
+| | d55b81b (`load-speedup-3`) | `shared-store-registry` |
 |---|---|---|
 | full preload CGN / CV English | 383 / 191 s | 258 / 127 s |
 | open CGN, CV English, CV French in one process | 20.9 / 48.7 / 69.3 s | 15.0 / 7.1 / 2.4 s |
@@ -85,19 +94,14 @@ navigated (`children`, `parent`):
 | close CGN | 34.0 s, 11.5 GB RSS after | 46.6 s (unlink pass 10.3 s), 7.2 GB RSS after |
 | close CV French | 2.6 s, ~0.9M objects left frozen | 8.4 s, none left |
 
-Checksums of every 1000th object per class are identical to `main` for
+Checksums of every 1000th object per class are identical to d55b81b for
 CGN, CV English and CV French. Loading in threads is not faster (3.12:
 185 s sequential, 234 s threaded; free-threaded 3.14 with `PYTHON_GIL=0`:
 181 s threaded).
 
 ## Steps
 
-### 1. phraser: commit the close fix
-
-Commit the working tree of `store-registry` (models `CACHED_RELATION_LISTS`,
-`store.py` close changes, tests). Run `.venv/bin/python -m pytest -q tests`.
-
-### 2. echoframe
+### 1. echoframe
 
 Files: `echoframe/echoframe/phraser_registry.py`, `echoframe/echoframe/store.py`,
 `echoframe/tests/test_model_registry.py` (asserts on `echoframe_store`
@@ -115,12 +119,12 @@ back-reference, lines ~322-353).
   fallback=False)`: stored embedding for a phraser segment; with
   `fallback`, walk ancestors (phone -> syllable -> word -> phrase) and
   return the first ancestor embedding sliced to the segment. The logic and
-  tests are in phraser git history on `main`:
+  tests are in phraser git history at tag `load-speedup-5-key-scan`:
   `phraser/segment_embeddings.py`,
   `tests/test_segment_embedding_fallback.py`,
   `tests/test_segment_embeddings_forwarding.py`.
 
-### 3. fiemrok
+### 2. fiemrok
 
 Files: `fiemrok/repo/stores.py`, `fiemrok/repo/lexicon_validation/lv_stores.py`,
 `fiemrok/repo/tests/test_neighbour_results.py`,
@@ -136,16 +140,17 @@ Files: `fiemrok/repo/stores.py`, `fiemrok/repo/lexicon_validation/lv_stores.py`,
 - Callers of removed APIs: `attach_phraser_store`, `echoframe_store`
   attribute, `close_phraser_stores`.
 
-### 4. merge, push, verify
+### 3. upgrade, push, verify
 
-- Merge `faster-load` and `store-registry` into phraser `main` together
-  with steps 2 and 3. Merged alone, echoframe `close_phraser_stores()` and
-  fiemrok `lv_stores` close the shared store under fiemrok's globals
-  (`ClosedStoreError`).
-- Push all three repos.
+- Upgrade phraser in echoframe and fiemrok only together with steps 1 and 2.
+  With the new phraser and the old echoframe/fiemrok code, echoframe
+  `close_phraser_stores()` and fiemrok `lv_stores` close the shared store
+  under fiemrok's globals (`ClosedStoreError`).
+- Push echoframe and fiemrok.
 - One end-to-end run of a real job, `main` versus the new code (e.g. a
   fiemrok lexicon-validation run, or embedding extraction over CGN with a
-  CV store open): time, peak RSS, identical results.
+  CV store open), tag `load-speedup-3-preload-getmulti` versus `main`:
+  time, peak RSS, identical results.
 
 ## Open points
 
