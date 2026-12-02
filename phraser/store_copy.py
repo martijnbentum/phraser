@@ -11,7 +11,8 @@ import lmdb
 from progressbar import progressbar
 
 from .storage import key_helper
-from .storage.store import Store, value_key_to_instance
+from .storage.object_loader import value_key_to_instance
+from .storage.store import Store
 
 
 def copy_store(source_store, destination, compact=True):

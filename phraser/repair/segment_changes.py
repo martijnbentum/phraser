@@ -4,7 +4,7 @@ from copy import copy
 
 from ..models import Phone, Phrase, Syllable, Word
 from ..storage import key_helper, struct_value
-from ..storage.store import stamp_persisted_identity
+from ..storage.object_loader import stamp_persisted_identity
 from .changes import add_change, add_change_with_context, json_values
 from .changes import value_context
 

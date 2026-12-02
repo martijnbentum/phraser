@@ -14,7 +14,7 @@ from ..overlap import SILENCE_LABELS
 from ..phonology.phone_types import OTHER_PHONE_LABELS, get_phone_types
 from ..storage import key_helper
 from ..storage.key_helper import EMPTY_ID
-from ..storage.store import value_key_to_instance
+from ..storage.object_loader import value_key_to_instance
 from .selection import Progress, required_data, select_checks
 
 SEGMENT_CLASSES = ('Phrase', 'Word', 'Syllable', 'Phone')

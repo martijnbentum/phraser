@@ -10,7 +10,8 @@ from test_repairs import RepairCase
 
 from phraser import Store
 from phraser.models import Audio, Phone
-from phraser.storage import key_helper, store as store_module, struct_value
+from phraser.storage import key_helper, object_loader
+from phraser.storage import store as store_module, struct_value
 
 
 def old_style_fields(key, value):
@@ -51,7 +52,7 @@ def phone_value(label='a', tail=b''):
 
 def load(cls, key_names, key_values, value=None):
     if value is None: value = phone_value()
-    loader = store_module._make_loader(cls, 'Phone', key_names)
+    loader = object_loader._make_loader(cls, 'Phone', key_names)
     return loader(value, b'key', *key_values)
 
 
