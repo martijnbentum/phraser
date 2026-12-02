@@ -21,6 +21,9 @@ class Segment:
         'parent_start', 'audio_id', 'speaker_id'}
     METADATA_FIELDS = {'overlap_code'}# stored fields beyond DB_FIELDS
     child_class = None# subclasses override
+    # attributes that cache lists of related objects; Store.close removes
+    # them to break reference cycles (see store._unlink_objects)
+    CACHED_RELATION_LISTS = ('_children', '_overlapping')
     flags = 0
     overlap_code = 9
     allow_empty_speaker = False

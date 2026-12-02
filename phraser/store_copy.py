@@ -186,7 +186,7 @@ def copy_audio_materials(audio_keys, goal_store_root, source_store):
         print('Copying recording hierarchies...', flush=True)
         for key in progressbar(keys):
             _copy_audio(key, source_store, goal, copied_speakers)
-            goal._cache.clear()
+            goal.clear_cache()
         print('Refreshing destination query roots...', flush=True)
         goal.refresh_query_roots()
     except Exception:

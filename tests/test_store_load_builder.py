@@ -10,6 +10,7 @@ from unittest.mock import patch
 from test_repairs import RepairCase
 
 from phraser import Store, close_stores
+from phraser.errors import ClosedStoreError
 from phraser.models import Audio, Phone
 from phraser.storage import key_helper, store as store_module, struct_value
 
@@ -208,6 +209,63 @@ class TestGarbageCollection(RepairCase):
         self.assertGreaterEqual(gc.get_freeze_count(), frozen)
         self.store.close()
         self.assertEqual(gc.get_freeze_count(), 0)
+
+    def test_closed_store_and_linked_objects_free_while_others_open(self):
+        self.fresh_store()
+        other = self.other_store()
+        objs = self.store.load_many(self.keys)
+        phrase, word = objs[0], objs[1]
+        self.assertIs(word.parent, phrase)
+        self.assertIn(word, phrase.children)
+        self.assertGreater(gc.get_freeze_count(), 0)
+        store, refs = weakref.ref(self.store), [weakref.ref(o) for o in objs]
+        self.store.close()
+        self.store = None
+        del objs, phrase, word
+        gc.collect()
+        self.assertTrue(other.is_open())
+        self.assertIsNone(store())
+        self.assertEqual([ref() for ref in refs], [None] * len(refs))
+
+    def test_deleted_linked_objects_free_while_store_open(self):
+        self.fresh_store()
+        objs = self.store.load_many(self.keys)
+        phrase, word = objs[0], objs[1]
+        self.assertIs(word.parent, phrase)
+        self.assertIn(word, phrase.children)
+        self.assertGreater(gc.get_freeze_count(), 0)
+        refs = [weakref.ref(o) for o in objs]
+        self.store.delete_many(self.keys)
+        del objs, phrase, word
+        gc.collect()
+        self.assertTrue(self.store.is_open())
+        self.assertEqual([ref() for ref in refs], [None] * len(refs))
+
+    def test_evict_keeps_links_of_objects_cached_again(self):
+        self.fresh_store()
+        phrase, word = self.store.load_many(self.keys)[:2]
+        self.assertIn(word, phrase.children)
+        self.store._evict([phrase.key], keep=[phrase])
+        self.assertIn('_children', phrase.__dict__)
+
+    def test_close_drops_key_lists_and_query_roots(self):
+        self.fresh_store()
+        self.store.prepare_queries()
+        self.store.close()
+        self.assertFalse(hasattr(self.store, '_rank_to_keys_dict'))
+        with self.assertRaises(ClosedStoreError): self.store.phones
+        with self.assertRaises(ClosedStoreError):
+            self.store.query_for_class(Phone)
+        with self.assertRaises(AttributeError): self.store.no_such_name
+
+    def test_preload_after_close_and_open_loads_again(self):
+        self.fresh_store()
+        self.store.preload_class_instances(Phone)
+        self.store.close()
+        self.store.open()
+        self.store.preload_class_instances(Phone)
+        self.assertEqual(len(self.store._cache), 2)
+        self.assertEqual(len(self.store.phones), 2)
 
     def test_large_load_collects_earlier_garbage_before_freezing(self):
         self.fresh_store()

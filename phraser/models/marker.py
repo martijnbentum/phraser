@@ -19,6 +19,7 @@ class Marker(Segment):
     DB_FIELDS = {'identifier', 'label', 'start', 'end', 'audio_id', 'speaker_id',
         'phrase_id', 'phrase_start'}
     child_class = None
+    CACHED_RELATION_LISTS = ()
     allow_empty_speaker = True
     phrase_id = EMPTY_ID
     phrase_start = 0
@@ -165,8 +166,7 @@ def bulk_delete_markers(label, store):
         for start in progressbar(range(0, len(keys), 10_000)):
             batch = keys[start:start + 10_000]
             deleted = store.DB.delete_labelled_keys(batch, label, 'Marker')
-            for key in deleted:
-                store._cache.pop(key, None)
+            store._evict(deleted)
             count += len(deleted)
     finally:
         if keys: store.refresh_query_roots()

@@ -10,6 +10,9 @@ class Audio:
     METADATA_FIELDS = {'sample_rate', 'duration', 'n_channels', 'dataset',
         'language', 'dialect'}
     DB_FIELDS = {'filename', 'identifier'}
+    # attributes that cache lists of related objects; Store.close removes
+    # them to break reference cycles (see store._unlink_objects)
+    CACHED_RELATION_LISTS = ('_phrases', '_speakers')
 
     flags = 0
     dialect = ''

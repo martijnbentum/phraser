@@ -42,6 +42,10 @@ class Store:
     already open for that path (cache and loaded objects included), or
     opens it. close() closes it for every user; Store(path) opens it again.
 
+    The registry keeps every open store alive: dropping your reference
+    (store = None, del store) does not free its memory or close its LMDB
+    environment. Call store.close() or close_stores() for that.
+
     Barebones LMDB-backed store with:
     - safe caching
     - no nested pickles
@@ -72,11 +76,11 @@ class Store:
             return
         t = time.time()
         self._path_key = _path_key(path)
-        self.DB = lmdb_helper.DB(path = path)
+        self.DB = lmdb_helper.DB(path = self._path_key)
         _OPEN_STORES[self._path_key] = self
         self.closed = False
         self._cache = {}      # key:bytes → object
-        try: self._init_state(path, prepare_queries)
+        try: self._init_state(prepare_queries)
         except BaseException:
             self._close()
             raise
@@ -87,9 +91,9 @@ class Store:
         path_key = getattr(self, '_path_key', None)
         return _OPEN_STORES.get(path_key) is self
 
-    def _init_state(self, path, prepare_queries):
+    def _init_state(self, prepare_queries):
         '''Set up caches, counters and query roots of a newly opened store.'''
-        self.path = path
+        self.path = self._path_key  # canonical: cwd changes do not move it
         self.CLASS_MAP = {}
         self.save_counter = {}
         self.load_counter = {}
@@ -98,6 +102,15 @@ class Store:
         self._classes_loaded = {}
         self._register_default_classes()
         if prepare_queries: self.prepare_queries()
+
+    def __getattr__(self, name):
+        '''Query roots (store.phones, ...) of a closed store: raise
+        ClosedStoreError; close() drops them (see _close).'''
+        attributes = self.__dict__
+        roots = attributes.get('relations_to_class_map', {})
+        is_root = name in roots or name == '_query_roots'
+        if is_root and attributes.get('closed'): self._ensure_open()
+        raise AttributeError(name)
 
     def __repr__(self):
         m = f'<{R}Store{RE} {B}path{RE} {self.path} | '
@@ -298,7 +311,10 @@ class Store:
         objects, count the saves.'''
         for obj, key in zip(objs, keys):
             stamp_persisted_identity(obj, key)
-        self._cache.update(zip(keys, objs))
+        cache = self._cache
+        replaced = [cache[key] for key in keys if key in cache]
+        _release_evicted(replaced, keep=objs)
+        cache.update(zip(keys, objs))
         for obj, key in zip(objs, keys):
             self.save_counter[obj.object_type] += 1
             if key not in self.save_key_counter:
@@ -357,8 +373,8 @@ class Store:
         self.DB.replace_many(old_keys, old_label_keys, keys, values,
             label_keys)
         written = set(keys)
-        for key in old_keys:
-            if key not in written: self._cache.pop(key, None)
+        removed = [key for key in old_keys if key not in written]
+        self._evict(removed, keep=segments)
         self._finalize_batch(segments, keys)
 
     def _handle_label_links(self, objs):
@@ -367,6 +383,22 @@ class Store:
         label_index_keys = items_to_label_index_keys(objs)
         if label_index_keys:
             self.DB.write_many_label_index_links(label_index_keys)
+
+    def _evict(self, keys, keep=()):
+        '''Remove keys from the cache. While objects are frozen, first
+        remove the cached relation lists of the evicted objects: frozen
+        reference cycles are never collected (see close). Objects in keep
+        stay in use (cached again under another key) and keep their links.
+        '''
+        cache = self._cache
+        evicted = [cache.pop(key) for key in keys if key in cache]
+        _release_evicted(evicted, keep)
+
+    def clear_cache(self):
+        '''Empty the cache (see _evict); loaded objects are reloaded from
+        the database on next use.'''
+        _release_evicted(list(self._cache.values()))
+        self._cache.clear()
 
     def get_cached(self, key):
         '''Return the already-loaded object for key, or None.
@@ -461,7 +493,7 @@ class Store:
         label_keys = self._stored_label_index_keys(keys)
         self.DB.delete_many_label_index_links(label_keys)
         self.DB.delete_many(keys)
-        for key in keys: self._cache.pop(key, None)
+        self._evict(keys)
 
     def update(self, old_key, obj):
         '''Replace the row at old_key with obj, which may have a new key,
@@ -473,7 +505,7 @@ class Store:
         value = struct_value.pack_instance(obj)
         delete_keys = [old_key] if old_key != key else []
         self._overwrite_rows([obj], [key], [value], delete_keys)
-        self._cache.pop(old_key, None)
+        self._evict([old_key], keep=[obj])
         self._finalize_batch([obj], [key])
             
     def rank_to_keys_dict(self, update = False):
@@ -525,25 +557,43 @@ class Store:
         self.DB.open()
         _OPEN_STORES[self._path_key] = self
         self.closed = False
+        self.attach_query_roots()
 
     def close(self):
         '''Close the underlying LMDB environment and clear the cache, for
         every user of this store. After closing, the store can no longer
         load or save objects; Store(path) opens it again.
+        Afterwards the registry no longer keeps it alive.
         When no store is left open, objects frozen by large loads become
-        collectable again.
+        collectable again. While other stores stay open, frozen objects are
+        never collected, so close first removes the cached lists of related
+        objects (children, phrases, ...) of this store's loaded objects,
+        which breaks their reference cycles; they are then freed by
+        reference counting once nothing else refers to them.
         '''
+        if self.closed: return
+        unlink = len(_OPEN_STORES) > 1 and gc.get_freeze_count() > 0
+        if unlink: _unlink_objects(self._cache.values())
         self._close()
         if not _OPEN_STORES: gc.unfreeze()
 
     def _close(self):
-        '''Close the LMDB environment, clear the cache and leave the
-        registry of open stores.'''
+        '''Close the LMDB environment, leave the registry of open stores and
+        drop what the store holds: cache, key lists and query roots (which
+        hold key lists and loaded objects).'''
         self.DB.close()
         self._cache.clear()
         self.closed = True
         if _OPEN_STORES.get(self._path_key) is self:
             del _OPEN_STORES[self._path_key]
+        self.__dict__.pop('_rank_to_keys_dict', None)
+        self.__dict__.pop('_rank_to_keys_transaction_id', None)
+        self._classes_loaded = {}
+        # query roots refer back to the store; that cycle would keep a
+        # frozen store alive. open() attaches them again
+        for attr in getattr(self, 'relations_to_class_map', {}):
+            self.__dict__.pop(attr, None)
+        self.__dict__.pop('_query_roots', None)
 
     def is_open(self):
         '''return True if the store's LMDB env is open'''
@@ -687,6 +737,26 @@ def _dict_loader(cls, object_type, names):
         stamp_persisted_identity(obj, key)
         return obj
     return load
+
+
+def _release_evicted(objs, keep=()):
+    '''Unlink objects dropped from a cache while objects are frozen, so
+    their reference cycles free by reference counting (see Store._evict).'''
+    if not objs or not gc.get_freeze_count(): return
+    keep = set(map(id, keep))
+    _unlink_objects([obj for obj in objs if id(obj) not in keep])
+
+
+def _unlink_objects(objs):
+    '''Remove the cached lists of related objects (CACHED_RELATION_LISTS,
+    e.g. phrase._children), which breaks every reference cycle between
+    loaded objects: the links back up (word._parent, phrase._audio) form
+    no cycle on their own. Phones hold no lists and are skipped by class.
+    Does not touch obj.__dict__: that would build a dict for every object
+    (attributes are stored inline).'''
+    for obj in objs:
+        for name in getattr(type(obj), 'CACHED_RELATION_LISTS', ()):
+            if hasattr(obj, name): delattr(obj, name)
 
 
 def _check_not_open(path_key):

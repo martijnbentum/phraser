@@ -81,6 +81,21 @@ class TestStoreRegistry(unittest.TestCase):
             store.open()
         self.assertIs(quiet(Store, self.path), other)
 
+    def test_reopen_after_chdir_opens_the_registered_database(self):
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.root)
+        store = quiet(Store, 'store')
+        audio = store.create(Audio, filename='a.wav', duration=10, save=True)
+        store.close()
+        elsewhere = self.root / 'elsewhere'
+        elsewhere.mkdir()
+        os.chdir(elsewhere)
+        store.open()
+        self.assertEqual(Path(store.DB.path), self.path.resolve())
+        self.assertEqual(store.load(audio.key).filename, 'a.wav')
+        self.assertFalse((elsewhere / 'store').exists())
+
     def test_failed_open_leaves_the_path_free(self):
         failing = patch.object(Store, '_register_default_classes',
             side_effect=RuntimeError('boom'))
