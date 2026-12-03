@@ -6,9 +6,9 @@ every repo that imports phraser, and defines one way to use the shared
 
 ## Repos
 
-| repo | git | phraser pin | state | breaks on phraser main |
+| repo | git | phraser installed | state | breaks on phraser main |
 |---|---|---|---|---|
-| echoframe | `main` | `before-echoframe-alignment` (f29b2b6) | active | migrated (tag `echoframe-alignment-complete`) |
+| echoframe | `main` | unpinned (`main`) | active | migrated (tag `echoframe-alignment-complete`) |
 | fiemrok | `repo/` on `main`, docs dirty | `fiemrok_env` 6b7a73c (0.3.13) | active | `stores.py`, `lv_stores.py`, tests |
 | decomposition | `main`, clean | unpinned | active | `eager_query_roots=` (vowels.py:54,75; vowel_embeddings.py:52) |
 | codevectors | `repo/` on `main`, clean | unpinned | active | `models.open_store` (repo/stores.py:5) |
@@ -17,7 +17,7 @@ every repo that imports phraser, and defines one way to use the shared
 | overview | `main`, scripts untracked | none declared | scripts recent | `phraser.copy`, `eager_query_roots=` (~15), Store subclasses |
 | junk | not git | none | scratch | nothing; old phraser clones only |
 
-Changes in phraser between the pins and main: see the API table in
+Changes in phraser between the installed versions and main: see the API table in
 "Reference" below. No store needs a rebuild for main. phraser 5e4b4c9
 cannot read the current CGN store (key scan raises `KeyError: 6` on a
 class rank it does not know); 6b7a73c and main can. Semantic repairs
@@ -77,12 +77,14 @@ shutdown.
    registry has no first-open synchronisation and threaded loading gave
    no speed-up; documented in phraser (open stores before starting
    threads), no lock.
-10. Each repo pins phraser to a commit or tag (uv.lock, or
-   `phraser @ git+...@<sha>` in requirements).
+
+Dependencies: each repo declares phraser and echoframe as unpinned git
+URLs and follows their `main`. `uv.lock` is gitignored and removed by
+the pre-commit hook, so a fresh `uv sync` resolves the newest versions.
 
 ## Steps
 
-### -1. Baseline (before any pin changes)
+### -1. Baseline (before any upgrade)
 
 For each active repo (echoframe, fiemrok, decomposition, codevectors):
 record the resolved phraser and echoframe revisions and one
@@ -117,8 +119,8 @@ membership). Step 6 and each second-wave change compare against it.
   - public `TokenFilters` / `filter_candidates` (decomposition imports
     them from `phraser.sampling._selection`).
 - Done: main pushed and tagged `before-echoframe-alignment` (f29b2b6,
-  0.3.48), the pin for all downstream repos; downstream locks resolve
-  from GitHub, not the local checkout. The thread constraint is
+  0.3.48) as a rollback point; downstream installs resolve from
+  GitHub, not the local checkout. The thread constraint is
   documented in the README and the `Store` docstring.
 
 ### 0b. Contract test (phraser + echoframe, before any other repo)
@@ -134,27 +136,26 @@ Against the step-0 tag and the step-1 echoframe branch:
   `config.json` source mappings resolve (both sides resolve symlinks:
   echoframe `normalise_phraser_store_path`, phraser `_path_key`).
 
-Release order: phraser tag pushed; echoframe pinned to it, tested and
-pushed; then consumers pin both and record both resolved revisions. The
-remaining repos migrate only against this tested pair.
+Release order: phraser pushed; echoframe tested against it and pushed;
+then the consumers, each recording the resolved phraser and echoframe
+revisions.
 
 Done (echoframe `tests/test_shared_phraser_store.py` and the real-data
 check in the echoframe plan, step 6). Tested pair: phraser
 `before-echoframe-alignment` (f29b2b6) and echoframe
-`echoframe-alignment-complete` (985e343). Consumers pin echoframe by that tag; a
-consumer that also declares phraser uses the identical URL
-`phraser @ git+https://github.com/martijnbentum/phraser.git@before-echoframe-alignment`.
+`echoframe-alignment-complete` (985e343); both tags are rollback points.
+Consumers install phraser and echoframe unpinned from `main`.
 
 ### 1. echoframe (done)
 
-Detailed plan: `echoframe/docs/PLAN_shared_phraser_store.md`. In short:
+Detailed plan: `echoframe/docs/archive/PLAN_shared_phraser_store.md`. In short:
 `PhraserStoreRegistry` keeps only the `source_id -> path` mapping;
 `load_phraser_store` returns `phraser.Store(path,
 prepare_queries=False)`; `attach_phraser_store`, `open_phraser_stores`,
 `close_phraser_stores` and the back-reference go; `Segment.embedding` is
 not ported (no callers; `phraser_key_to_embedding`,
 `phraser_keys_to_embeddings` and `Embedding.sub_embedding` cover it);
-phraser pinned to the step-0 tag. The pid check on
+echoframe follows phraser `main` (unpinned). The pid check on
 `lmdb_helper._ENV_CACHE` goes with the phraser fork-safety work.
 
 ### 2. fiemrok (`repo/`)
@@ -184,7 +185,8 @@ phraser pinned to the step-0 tag. The pid check on
   `test_lexicon_validation_pipeline.py:175,218-284,404-418`,
   `test_cross_boundary_embeddings.py:53-93,265`,
   `testframe_offset_validation.py:209`, `test_neighbour_export.py:92`.
-- Pin phraser and echoframe in `requirements.txt`; rebuild `fiemrok_env`.
+- Unpinned phraser and echoframe entries in `requirements.txt`; rebuild
+  `fiemrok_env` from `main`.
 
 ### 3. decomposition and codevectors (active)
 
@@ -195,7 +197,8 @@ phraser pinned to the step-0 tag. The pid check on
   (per spawned worker) or become `Store(path)` in the task.
 - codevectors: `repo/stores.py` becomes `Store(locations.cgn_lmdb)` in a
   function (no import-time open); attach -> register (stores.py:11).
-- Both: add a phraser pin; codevectors has two requirements files.
+- Both: declare phraser (unpinned); codevectors has two requirements
+  files.
 
 ### 4. diphone and sonority_rsa (stale; minimal)
 
@@ -210,15 +213,15 @@ phraser pinned to the step-0 tag. The pid check on
   cnn_phase_diagnostics.py:122,247); merge the four CGN loaders
   (probing/metadata.py:583, decomposition/sampling.py:209,
   load_embeddings.py:177, marker_analysis.py:11) into one `Store(path)`;
-  drop the lazy `_store` attributes (metadata.py:35,417). Pin phraser in
-  requirements.txt (one entry, unpinned); env is at 0.2.77, so section B
+  drop the lazy `_store` attributes (metadata.py:35,417). Declare phraser
+  in requirements.txt (one entry, unpinned); env is at 0.2.77, so section B
   changes also apply - run its tests. Keep the phone-key alignment
   handling in `probing/metadata.py` (a separate problem). Verify one
   extraction followed by retrieval through its persisted source_id.
 - sonority_rsa: attach -> register in tests/conftest.py:45; the fixture
   owns its temporary store and closes that store in teardown (usage rule
   3; otherwise it stays in the registry);
-  drop `redirect_stdout` once phraser no longer prints on open; pin.
+  drop `redirect_stdout` once phraser no longer prints on open.
 
 ### 5. overview scripts (untracked)
 
@@ -247,8 +250,9 @@ run). If kept:
 ### 6. Verify
 
 - Each repo, from a fresh environment: record the resolved phraser and
-  echoframe commits; test suite green against the step-0 tag.
-- One end-to-end run per active repo, old pin versus new: fiemrok
+  echoframe commits; test suite green against phraser and echoframe
+  `main`.
+- One end-to-end run per active repo, old environment versus new: fiemrok
   lexicon validation; decomposition vowel embeddings; codevectors CI
   counts. Compare source_ids, segment keys, embedding shapes and values,
   time and peak RSS.
@@ -285,9 +289,9 @@ or mapping tables against the step -1 baseline). Known differences:
 Legitimately custom, keep: decomposition `vowel_sets.sample_cell`
 (recording-disjoint split), sonority_rsa sonority weights.
 
-## Reference: phraser API changes since the pins
+## Reference: phraser API changes since the installed versions
 
-After 6b7a73c (both pins): `Store(path, prepare_queries=True)` only
+After 6b7a73c (fiemrok env, old echoframe): `Store(path, prepare_queries=True)` only
 (`fraction`, `eager_query_roots`, `verbose=` raise TypeError); shared
 instance per resolved path; `close()` for every holder; `close_stores()`;
 `store.path` is a resolved `Path`; `open()` raises if another instance
@@ -297,7 +301,7 @@ holds the path; `Segment.embedding`, `phraser/segment_embeddings.py`,
 `replace`/`upsert` removed; segment identity includes `speaker_id`;
 phone features follow `Audio.language`; missing row raises KeyError.
 
-5e4b4c9 to 6b7a73c (echoframe pin only): flat modules moved into
+5e4b4c9 to 6b7a73c (old echoframe only): flat modules moved into
 `phraser.storage`, `phraser.models`, `phraser.phonology`,
 `phraser.textgrids`; errors in `phraser.errors`; syllabify functions
 renamed; `*_query` properties -> `filter_<level>()` returning lists;

@@ -9,11 +9,11 @@ Backward compatibility is not a goal: all three repos have one user.
 ## State
 
 phraser: done, on `main` (519350c, version 0.3.44, pushed with tags).
-echoframe: done, pinned to phraser tag `before-echoframe-alignment`
-(f29b2b6) and tagged `echoframe-alignment-complete`. fiemrok: not
-started; it installs phraser from GitHub at a pinned commit
-(`fiemrok_env` at 6b7a73c), so it runs the old phraser until it is
-upgraded there; upgrade it only together with its step.
+echoframe: done, follows phraser `main` (unpinned); rollback tags
+`echoframe-alignment-complete` (echoframe) and `before-echoframe-alignment`
+(phraser, f29b2b6). fiemrok: not started; its env has an old phraser
+commit (`fiemrok_env` at 6b7a73c), so it runs the old phraser until it
+is upgraded there; upgrade it only together with its step.
 
 Tags on phraser:
 
@@ -119,7 +119,7 @@ The downstream steps are in two plans:
   (echoframe, fiemrok, decomposition, codevectors, diphone, sonority_rsa,
   overview), usage rules for the shared `Store`, phraser prerequisites,
   rollout order.
-- `echoframe/docs/PLAN_shared_phraser_store.md`: echoframe, migrated
+- `echoframe/docs/archive/PLAN_shared_phraser_store.md`: echoframe, migrated
   first; the other repos follow later.
 
 Decisions:
