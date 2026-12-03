@@ -7,12 +7,15 @@ phrase, so an interrupted load can be resumed; an audio saved without its
 phrase (crash between the two writes) is reused.
 
 TextGrid labels are MAUS SAMPA. relabel_textgrid maps the MAU, MAS and
-KAN-MAU tiers to IPA with phone_mapper.maus before the segments are built,
-because the builder assigns onset/nucleus/coda from the labels it reads.
+KAN-MAU tiers to IPA before the segments are built, because the builder
+assigns onset/nucleus/coda from the labels it reads. The table is the
+phone_mapper webmaus_sampa alphabet of the clip's WebMAUS model
+(clip['maus_variety'], one per English variety); languages phone_mapper
+0.2 does not cover yet (hun, pol) use its 0.1 MAUS tables.
 Words MAUS marks as non-words (<...>, e.g. a hashtag, aligned to a pause)
 are blanked in ORT-MAU and KAN-MAU, so the builder skips them.
 For Dutch, dutch_syllables then replaces invalid MAUS syllables with
-dutch_syllabifier's grouping; the load report counts the outcomes.
+syllabifier's grouping; the load report counts the outcomes.
 
 estimate_store_size(iso) loads a small selection into a temporary store and
 extrapolates bytes and time per clip to the whole language.
@@ -21,7 +24,9 @@ import shutil
 import tempfile
 import time
 from collections import Counter
+from functools import cache
 
+from phone_mapper import language
 from phone_mapper.maus import maus_sampa_to_ipa
 
 from phraser import locations
@@ -42,12 +47,29 @@ DEFAULT_CHUNK_SIZE = 10000
 MAS_PAUSE = '<p:>'
 
 
-def relabel_textgrid(tg, iso):
+# Languages without a phone_mapper 0.2 WebMAUS alphabet yet.
+MAUS_01_LANGUAGES = ('hun', 'pol')
+
+
+@cache
+def maus_mapping(variety):
+    '''Return {MAUS SAMPA label: IPA} for a WebMAUS model (a phone_mapper
+    language such as 'nld' or 'eng-GB'). Labels phone_mapper maps to a
+    sequence of phones map to None: the loader does not split them.'''
+    if variety in MAUS_01_LANGUAGES: return dict(maus_sampa_to_ipa[variety])
+    alphabet = language(variety).webmaus_sampa
+    return {label: None if alphabet.mappings[label].kind == 'sequence'
+        else alphabet.to_ipa(label) for label in alphabet.labels()}
+
+
+def relabel_textgrid(tg, variety):
     '''Map the MAU, MAS and KAN-MAU labels of a loaded TextGrid from MAUS
-    SAMPA to IPA in place. MAS and KAN-MAU hold space-separated symbols;
+    SAMPA to IPA in place, with the table of the clip's WebMAUS model
+    (maus_mapping). MAS and KAN-MAU hold space-separated symbols;
     empty labels and the MAS pause stay. Non-word marks (<...>) in ORT-MAU
-    and KAN-MAU become empty. An unmapped symbol raises ValueError.'''
-    mapping = maus_sampa_to_ipa[iso]
+    and KAN-MAU become empty. An unmapped symbol, or one that maps to a
+    sequence of phones, raises ValueError.'''
+    mapping = maus_mapping(variety)
     tiers = dict(zip(tg.getNames(), tg.tiers))
     for name in ('ORT-MAU', 'KAN-MAU'):
         for interval in tiers[name]:
@@ -67,8 +89,11 @@ def _is_non_word(mark):
 
 
 def _map_symbol(mapping, symbol):
-    if symbol in mapping: return mapping[symbol]
-    raise ValueError(f'no IPA for MAUS symbol {symbol!r}')
+    if symbol not in mapping:
+        raise ValueError(f'no IPA for MAUS symbol {symbol!r}')
+    if mapping[symbol] is None:
+        raise ValueError(f'MAUS symbol {symbol!r} maps to several phones')
+    return mapping[symbol]
 
 
 def open_store(iso, path=None):
@@ -110,7 +135,8 @@ def build_clip(clip, audio, speaker, iso, store, syllable_counts=None):
     MAUS syllables are corrected first; outcomes are added to
     syllable_counts (a Counter) when given.'''
     filename = clip['textgrid_filename']
-    tg = relabel_textgrid(textgrid_to_segments.load_textgrid(filename), iso)
+    tg = textgrid_to_segments.load_textgrid(filename)
+    tg = relabel_textgrid(tg, clip['maus_variety'])
     if iso == 'nld':
         counts = dutch_syllables.check_and_correct(tg)
         if syllable_counts is not None: syllable_counts.update(counts)

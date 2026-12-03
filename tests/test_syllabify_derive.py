@@ -168,7 +168,7 @@ class TestDeriveSyllablesForWord(StoreTestCase):
             syllabify.derive_syllables_for_word(words[0])
         message = str(caught.exception)
         self.assertIn("word 'st' (0-200 ms)", message)
-        self.assertIn('no vowel nucleus', message)
+        self.assertIn('no nucleus', message)
 
 
 class TestDerivedIds(StoreTestCase):

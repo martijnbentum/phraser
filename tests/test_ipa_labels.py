@@ -49,11 +49,26 @@ class TestNormalizeIpaLabel(unittest.TestCase):
             changed = [k for k in keys if normalize_ipa_label(k) != k]
             self.assertEqual(changed, [], path.name)
 
-    def test_phone_mapper_maus_labels_normalised(self):
-        from phone_mapper import maus
-        for language, table in maus.maus_sampa_to_ipa.items():
-            changed = [v for v in table.values() if normalize_ipa_label(v) != v]
-            self.assertEqual(changed, [], language)
+    def test_common_voice_maus_labels_normalised(self):
+        '''Every table the Common Voice loader uses: the 0.2 WebMAUS
+        alphabet per model, the 0.1 table for hun and pol.'''
+        from phraser.corpora.common_voice import load_common_voice_to_db
+        from phraser.corpora.common_voice import maus_varieties
+        from phraser.corpora.common_voice import prepare_common_voice_import
+        models = {maus_varieties.maus_variety(iso, '')
+            for iso in prepare_common_voice_import.LANGUAGES if iso != 'eng'}
+        models |= set(maus_varieties.ENGLISH_ACCENT_TO_MAUS.values())
+        for model in sorted(models):
+            table = load_common_voice_to_db.maus_mapping(model)
+            changed = [v for v in table.values()
+                if v is not None and normalize_ipa_label(v) != v]
+            self.assertEqual(changed, [], model)
+
+    def test_cgn_labels_normalised(self):
+        from phraser.corpora.cgn.build_cgn_awd_textgrid_db import cgn_to_ipa
+        changed = [v for v in cgn_to_ipa.values()
+            if normalize_ipa_label(v) != v]
+        self.assertEqual(changed, [])
 
 
 if __name__ == '__main__':

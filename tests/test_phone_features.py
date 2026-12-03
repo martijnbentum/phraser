@@ -1,8 +1,9 @@
 import types
 import unittest
 
-from phone_mapper.cgn import cgn_to_ipa
+import syllabifier
 
+from phraser.corpora.cgn.build_cgn_awd_textgrid_db import cgn_to_ipa
 from phraser.models import Phone
 from phraser.phonology import phone_features
 from phraser.phonology.phone_types import (OTHER_PHONE_LABELS, PHONE_TYPES,
@@ -45,6 +46,17 @@ class TestLoadIpaFeatures(unittest.TestCase):
             phone_type = PHONE_TYPES.get(label)
             self.assertIn(phone_type, ('vowel', 'consonant'), label)
             self.assertEqual(PHONE_TYPES[label], data[label]['type'], label)
+
+    def test_cgn_to_ipa_values_known_to_the_syllabifier(self):
+        for label in set(cgn_to_ipa.values()):
+            if PHONE_TYPES[label] != 'vowel': continue
+            groups = syllabifier.resyllabify_phones([label], 'nl')
+            self.assertEqual(groups, [[label]], label)
+        consonants = [l for l in set(cgn_to_ipa.values())
+            if PHONE_TYPES[l] == 'consonant']
+        for label in consonants:
+            groups = syllabifier.resyllabify_phones([label, 'ɑ'], 'nl')
+            self.assertEqual(sum(len(g) for g in groups), 2, label)
 
     def test_entries_have_feature_matrix(self):
         for label, info in phone_features.load_ipa_features().items():

@@ -1,8 +1,9 @@
 '''Phraser IPA label notation, as a reference check.
 
-phone_mapper.maus already returns labels in this notation, so the Common
-Voice import is a plain table lookup. This module states the convention in
-phraser and tests check that phone_mapper output satisfies it
+phone_mapper already returns labels in this notation (its WebMAUS and CGN
+alphabets), so the Common Voice and CGN imports are plain table lookups.
+This module states the convention in phraser and tests check that the
+phone_mapper tables the imports use satisfy it
 (normalize_ipa_label(label) == label), so equal sounds get equal strings
 across languages:
 

@@ -225,8 +225,9 @@ CGN has two import paths in `phraser.corpora.cgn`, one per alignment:
 
 The AWD builder takes phrase boundaries from the speaker tiers in `.ort`,
 word and phone timing from the matching speaker, `_FON`, and `_SEG` tiers in
-`.awd`, and maps CGN phones to IPA with `phone_mapper.cgn.cgn_to_ipa`.
-Syllable tiers are derived during import with `dutch_syllabifier`.
+`.awd`, and maps CGN phones to IPA with phone_mapper's Dutch `cgn_sampa`
+alphabet (`language('nld')`). Syllable tiers are derived during import with
+`syllabifier` (Dutch, method `maximal_onset`).
 
 The builder is a Python/IPython workflow rather than a CLI. It recursively
 collects files below `audio_dir`, `awd_dir`, and `ort_dir`, then matches them

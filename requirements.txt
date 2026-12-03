@@ -15,5 +15,5 @@ dutch-text-clean @ git+https://github.com/martijnbentum/dutch-text-clean.git
 ssh-audio-play @ git+https://github.com/martijnbentum/ssh-audio-play.git
 webmaus @ git+https://github.com/martijnbentum/webmaus.git
 frame @ git+https://github.com/martijnbentum/frame.git
-dutch-syllabifier @ git+https://github.com/martijnbentum/dutch-syllabifier.git
+syllabifier @ git+https://github.com/martijnbentum/syllabifier.git
 phone-mapper @ git+https://github.com/martijnbentum/phone_mapper.git

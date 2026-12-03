@@ -9,9 +9,9 @@ from dataclasses import dataclass, field
 import json
 from pathlib import Path
 
-from dutch_syllabifier import resyllabify_phones
 from dutch_text_clean import clean
-from phone_mapper.cgn import cgn_to_ipa
+from phone_mapper import language
+from syllabifier import resyllabify_phones
 from progressbar import progressbar
 from textgrid import TextGrid
 
@@ -20,11 +20,15 @@ from phraser import audio as audio_helper
 from phraser import locations, utils
 from phraser.overlap import set_overlap_codes
 from phraser.phonology import syllable_structure
+from phraser.phonology.syllabify import DUTCH_METHOD
 
 
 ORT_NON_SPEAKER_TIERS = {'BACKGROUND', 'COMMENT'}
 SKIPPED_SEGMENT_MARKS = {'[]', '#'}
 FON_BOUNDARY_MARKS = {'!', '#', '[]', '=', '-', '_', ' '}
+_CGN_SAMPA = language('nld').cgn_sampa
+cgn_to_ipa = {label: _CGN_SAMPA.to_ipa(label)
+    for label in _CGN_SAMPA.labels()}
 MAPPING_KEYS = sorted(cgn_to_ipa, key=len, reverse=True)
 RESUME_AUDIT_COUNT = 3
 cgn_audio_dir = locations.cgn_audio
@@ -359,12 +363,12 @@ def _add_syllables(word, phones, report, context):
     if not phones: return
     fallback = False
     try:
-        groups = resyllabify_phones(phones)
+        groups = resyllabify_phones(phones, 'nl', DUTCH_METHOD)
     except ValueError as error:
         groups = [phones]
         fallback = True
         kind = 'fallback_syllable'
-        if 'no vowel nucleus' not in str(error):
+        if 'no nucleus' not in str(error):
             kind = 'syllabifier_error'
         error_text = str(error)
         report.record(kind, error=error_text, word=word.label, **context)

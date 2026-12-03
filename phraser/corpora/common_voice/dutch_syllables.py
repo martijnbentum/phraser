@@ -1,8 +1,8 @@
 '''Check MAUS syllables of Dutch Common Voice words; correct invalid ones.
 
-MAUS's syllable tier (MAS) mostly agrees with dutch_syllabifier, but some
+MAUS's syllable tier (MAS) mostly agrees with syllabifier, but some
 syllables have an onset Dutch does not allow (s p r ɔ . ŋ ə, m ɔ . p j ə).
-For each word, every MAUS syllable is judged with dutch_syllabifier; only
+For each word, every MAUS syllable is judged with syllabifier; only
 when one is invalid is the word's MAS replaced by the syllabifier's
 maximal-onset grouping of its phones. Valid words keep MAUS's syllables,
 which split compounds better than maximal onset (n ə s . x ɪ p, not
@@ -20,9 +20,10 @@ kept: <reason>          an invalid syllable the syllabifier cannot regroup
 from collections import Counter
 from types import SimpleNamespace
 
-from dutch_syllabifier import resyllabify_phones
-from dutch_syllabifier.syllabify_phraser import analyse_syllable
+from syllabifier import analyse_syllable, resyllabify_phones
 from textgrid import Interval
+
+from phraser.phonology.syllabify import DUTCH_METHOD
 
 MAS_PAUSE = '<p:>'
 MAU_PAUSE = '(...)'
@@ -67,7 +68,8 @@ def _inside(interval, word):
 def _is_valid(syllable, phones):
     labels = [p.mark for p in phones if _inside(p, syllable)]
     phone_objects = [SimpleNamespace(label=label) for label in labels]
-    return analyse_syllable(SimpleNamespace(phones=phone_objects)).ok
+    return analyse_syllable(SimpleNamespace(phones=phone_objects), 'nl',
+        DUTCH_METHOD).ok
 
 
 def _regroup(phones):
@@ -75,7 +77,7 @@ def _regroup(phones):
     syllabifier cannot (no vowel, unknown phone).'''
     wrapped = [SimpleNamespace(label=p.mark, interval=p) for p in phones]
     return [[w.interval for w in group]
-        for group in resyllabify_phones(wrapped)]
+        for group in resyllabify_phones(wrapped, 'nl', DUTCH_METHOD)]
 
 
 def _contiguous(indices):

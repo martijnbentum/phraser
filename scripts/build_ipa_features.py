@@ -71,6 +71,7 @@ CONSONANTS = [
     ('x', 'velar', 'fricative', False),
     ('ɣ', 'velar', 'fricative', True),        # ɣ
     ('h', 'glottal', 'fricative', False),
+    ('ɦ', 'glottal', 'fricative', True),
     ('t͡ʃ', 'postalveolar', 'affricate', False),  # t͡ʃ
     ('d͡ʒ', 'postalveolar', 'affricate', True),   # d͡ʒ
     ('l', 'alveolar', 'lateral-approximant', True),
@@ -125,6 +126,10 @@ VOWELS = [
     ('æ̃', 'near-open', 'front', False, False, False, True),
     ('ɑ̃ː', 'open', 'back', False, True, False, True),
     ('ɒ̃ː', 'open', 'back', True, True, False, True),
+    # phone_mapper 0.2 CGN nasal vowels (E~ A~ O~)
+    ('ɛ̃', 'open-mid', 'front', False, False, False, True),
+    ('ɑ̃', 'open', 'back', False, False, False, True),
+    ('ɔ̃', 'open-mid', 'back', True, False, False, True),
 ]
 
 # (symbol, start_vowel_symbol, glide_to_symbol) ; binary features taken from

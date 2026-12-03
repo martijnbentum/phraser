@@ -106,12 +106,12 @@ class TestTierParsing(unittest.TestCase):
 class TestMapping(unittest.TestCase):
     def test_maps_compact_cgn_transcription_and_keeps_markers(self):
         mapped = builder.map_cgn_transcription('E+_O~')
-        self.assertEqual(mapped, 'ɛi_ɒ̃ː')
+        self.assertEqual(mapped, 'ɛi_ɔ̃')
 
     def test_reports_unknown_symbols_without_reinterpreting_them(self):
         report = builder.ImportReport()
-        mapped = builder.map_cgn_transcription('J', report)
-        self.assertEqual(mapped, 'J')
+        mapped = builder.map_cgn_transcription('Q', report)
+        self.assertEqual(mapped, 'Q')
         self.assertEqual(report.counts['unknown_fon_symbol'], 1)
 
 

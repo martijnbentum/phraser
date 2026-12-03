@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "phraser"
-version = "0.3.49"
+version = "0.3.50"
 description = "LMDB-backed phrase and segment tooling"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -26,7 +26,7 @@ dependencies = [
   "ssh-audio-play @ git+https://github.com/martijnbentum/ssh-audio-play.git",
   "webmaus @ git+https://github.com/martijnbentum/webmaus.git",
   "frame @ git+https://github.com/martijnbentum/frame.git",
-  "dutch-syllabifier @ git+https://github.com/martijnbentum/dutch-syllabifier.git",
+  "syllabifier @ git+https://github.com/martijnbentum/syllabifier.git",
   "phone-mapper @ git+https://github.com/martijnbentum/phone_mapper.git",
 ]
 

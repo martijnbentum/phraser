@@ -7,8 +7,8 @@ phrase spans its syllables or phones. A syllable boundary is therefore a
 split point in the phone sequence (ɑ p | r ɪ l -> ɑ | p r ɪ l moves p to the
 second syllable); its time is wherever the phones put it.
 
-The grouping comes from a language syllabifier. Only Dutch
-(dutch_syllabifier) is implemented; other languages raise
+The grouping comes from the syllabifier package with an explicit method
+(DUTCH_METHOD). Only Dutch is implemented; other languages raise
 NotImplementedError. apply_new_syllable_boundaries takes a grouping from any
 source. Onset/nucleus/coda positions use the Dutch phone_types.PHONE_TYPES,
 which agrees with the syllabifier on every phone it accepts; with a second
@@ -47,10 +47,17 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-import dutch_syllabifier
+import syllabifier
 
 from .. import models
 from . import syllable_structure
+
+# Phraser's language names for Dutch (CGN stores use '' for Dutch).
+DUTCH = ('dutch', 'nld', '')
+# Longest legal onset: dutch_syllabifier's grouping plus the pj tj kj ʋr
+# onsets. syllabifier's default for Dutch is the CELEX-trained classifier;
+# phraser keeps maximal onset until the choice is made explicitly.
+DUTCH_METHOD = 'maximal_onset'
 
 
 # ------------------------------- repair ---------------------------------
@@ -92,7 +99,8 @@ def repair_word_syllables(word, language='dutch'):
     invariant). A count change is reported via outcome.count_mismatch and left
     unapplied rather than raising.
     '''
-    result = _syllabifier(language).analyse_word(word)
+    result = syllabifier.analyse_word(word, _language_code(language),
+        DUTCH_METHOD)
     applied = False
     if not result.ok and result.suggested_groups is not None \
             and len(word.syllables) == len(result.suggested_groups):
@@ -146,12 +154,12 @@ def derive_syllables_for_word(word, language='dutch', store=None):
     Raises ValueError, with the syllabifier's reason, when its phones cannot
     be syllabified (unknown phone / no nucleus).
     '''
-    syllabifier = _syllabifier(language)
+    language_code = _language_code(language)
     _check_target_store(word.store, store)
     if word.phrase is None: raise ValueError('word must belong to a phrase')
     phrase = _copy_phrase_tree(word.phrase)
     derived = _find_by_id(phrase.words, word.identifier)
-    groups = _group_phones(syllabifier, derived.phones, _describe(word))
+    groups = _group_phones(language_code, derived.phones, _describe(word))
     derived.replace_children(_build_syllables(groups))
     _finish([phrase], word, store)
     return derived
@@ -173,10 +181,10 @@ def derive_words_and_syllables_for_phrase(phrase, language='dutch',
     reason, when its phones cannot be syllabified (unknown phone / no
     nucleus).
     '''
-    syllabifier = _syllabifier(language)
+    language_code = _language_code(language)
     _check_target_store(phrase.store, store)
     derived = _copy_phrase_tree(phrase)
-    groups = _group_phones(syllabifier, derived.phones, _describe(phrase))
+    groups = _group_phones(language_code, derived.phones, _describe(phrase))
     phone_word = _phone_to_word(derived)
     syllables = _build_syllables(groups)
     syls_by_word = _bucket_by_nucleus(syllables, phone_word)
@@ -206,7 +214,7 @@ def derive_phrases_for_phones(phones, max_pause=500, language='dutch',
     the run's time range and the syllabifier's reason), or if the phones
     span more than one speaker or audio file.
     '''
-    syllabifier = _syllabifier(language)
+    language_code = _language_code(language)
     if hasattr(phones, 'phones'): phones = phones.phones
     phones = sorted(phones, key=lambda p: p.start)
     if not phones: return []
@@ -220,7 +228,7 @@ def derive_phrases_for_phones(phones, max_pause=500, language='dutch',
     groups_per_run = []
     for run in runs:
         what = f'phones {run[0].start}-{run[-1].end} ms'
-        groups_per_run.append(_group_phones(syllabifier, run, what))
+        groups_per_run.append(_group_phones(language_code, run, what))
     phrases = _build_phrases(runs, groups_per_run, donor_phrases)
     _finish(phrases, phones[0], store)
     return phrases
@@ -228,16 +236,17 @@ def derive_phrases_for_phones(phones, max_pause=500, language='dutch',
 
 # ------------------------------- helpers --------------------------------
 
-def _syllabifier(language):
-    '''Return the syllabifier module for a language.'''
-    if language == 'dutch': return dutch_syllabifier
+def _language_code(language):
+    '''Return the syllabifier language code for a phraser language.'''
+    if language in DUTCH: return 'nl'
     raise NotImplementedError(f'no syllabifier for language {language!r}')
 
 
-def _group_phones(syllabifier, phones, what):
+def _group_phones(language_code, phones, what):
     '''The syllabifier's phone groups. Its ValueError is re-raised with
     `what` (e.g. "word 'st' (0-200 ms)") added as context.'''
-    try: return syllabifier.resyllabify_phones(phones)
+    try: return syllabifier.resyllabify_phones(phones, language_code,
+        DUTCH_METHOD)
     except ValueError as error:
         raise ValueError(f'cannot syllabify {what}: {error}') from error
 

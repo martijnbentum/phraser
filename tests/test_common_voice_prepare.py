@@ -135,11 +135,32 @@ class TestPrepare(PrepareTestCase):
         clip = result['clips'][0]
         self.assertTrue(clip['textgrid_filename'].endswith(
             'nld/textgrids/c1.TextGrid'))
+        self.assertEqual(clip['maus_variety'], 'nld')
+        self.assertEqual(report['varieties'], {'nld': 2})
+
+    def test_english_variety_per_clip(self):
+        '''The variety comes from each clip's own accent, not the
+        speaker's most common one.'''
+        rows = [row('a', 'c1', accent='england'),
+            row('a', 'c2', accent='england'), row('a', 'c3', accent='us'),
+            row('b', 'c4', accent='')]
+        self.write('eng', OLD_HEADER, rows)
+        result = m.prepare('eng', base=self.base)
+        varieties = {c['stem']: c['maus_variety'] for c in result['clips']}
+        self.assertEqual(varieties, {'c1': 'eng-GB', 'c2': 'eng-GB',
+            'c3': 'eng-US', 'c4': 'eng-US'})
+        self.assertEqual(result['report']['varieties'],
+            {'eng-GB': 2, 'eng-US': 2})
+
+    def test_unknown_english_accent_raises(self):
+        self.write('eng', OLD_HEADER, [row('a', 'c1', accent='mars')])
+        with self.assertRaisesRegex(ValueError, 'mars'):
+            m.prepare('eng', base=self.base)
 
     def test_infos_build_models(self):
         from phraser import models
         self.write('eng', OLD_HEADER, [row('a', 'c1', gender='other',
-            age='fourties', accent='England English')])
+            age='fourties', accent='england')])
         result = m.prepare('eng', base=self.base)
         speaker = models.Speaker(**result['speakers'][0])
         audio = models.Audio(**result['audios'][0])

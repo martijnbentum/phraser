@@ -20,6 +20,7 @@ from collections import Counter, defaultdict
 
 from phraser import locations
 
+from .maus_varieties import maus_variety
 from .speaker_metadata import cv_age, cv_gender
 
 DATASET = 'common_voice'
@@ -141,9 +142,11 @@ def prepare(iso, max_clips=None, max_per_speaker=None, base=None):
     speakers  speaker infos (models.Speaker kwargs) of selected clips
     audios    audio infos (models.Audio kwargs), one per selected clip
     clips     {'stem', 'client_id', 'sentence', 'audio_filename',
-              'textgrid_filename'} per selected clip
+              'textgrid_filename', 'maus_variety'} per selected clip;
+              maus_variety is the phone_mapper language of the clip's
+              labels (from the clip's own accent, see maus_varieties)
     report    counts, rows skipped for lack of FLAC/TextGrid or duration,
-              and speaker metadata conflicts
+              speaker metadata conflicts and selected clips per variety
     '''
     folder = language_dir(iso, base)
     rows = read_validated(iso, base)
@@ -168,11 +171,13 @@ def prepare(iso, max_clips=None, max_per_speaker=None, base=None):
         clips.append({'stem': stem, 'client_id': row['client_id'],
             'sentence': row['sentence'], 'audio_filename': audio_filename,
             'textgrid_filename': str(folder / 'textgrids'
-                / f'{stem}.TextGrid')})
+                / f'{stem}.TextGrid'),
+            'maus_variety': maus_variety(iso, row['accent'])})
+    varieties = Counter(clip['maus_variety'] for clip in clips)
     report = {'iso': iso, 'n_rows': len(rows), 'n_usable': len(usable),
         'n_selected': len(selected), 'n_speakers': len(speakers),
         'no_files': no_files, 'no_duration': no_duration,
-        'conflicts': conflicts}
+        'conflicts': conflicts, 'varieties': dict(varieties)}
     return {'speakers': speakers, 'audios': audios, 'clips': clips,
         'report': report}
 
@@ -184,6 +189,10 @@ def print_report(report):
         f"from {report['n_speakers']} speakers")
     print(f"  skipped: {len(report['no_files'])} without FLAC/TextGrid, "
         f"{len(report['no_duration'])} without duration")
+    if len(report['varieties']) > 1:
+        counts = ', '.join(f'{v} {n}' for v, n in
+            sorted(report['varieties'].items(), key=lambda x: -x[1]))
+        print(f'  WebMAUS models: {counts}')
     for c in report['conflicts']:
         print(f"  conflict {c['client_id'][:12]}... {c['field']}: "
             f"{c['values']}")

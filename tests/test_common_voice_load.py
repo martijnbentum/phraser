@@ -37,7 +37,7 @@ def write_textgrid(path, words):
     with open(path, 'w') as f: tg.write(f)
 
 
-def prepared(folder, iso, stems_words, client_id='spk'):
+def prepared(folder, iso, stems_words, client_id='spk', variety=None):
     speakers = [{'name': client_id, 'dataset': 'common_voice',
         'gender': 'female', 'age': 25, 'language': iso, 'region': '',
         'dialect': ''}]
@@ -50,7 +50,8 @@ def prepared(folder, iso, stems_words, client_id='spk'):
             'n_channels': 1, 'duration': 700, 'dataset': 'common_voice',
             'language': iso, 'dialect': ''})
         clips.append({'stem': stem, 'client_id': client_id, 'sentence': '',
-            'audio_filename': audio, 'textgrid_filename': str(tg)})
+            'audio_filename': audio, 'textgrid_filename': str(tg),
+            'maus_variety': variety or iso})
     return {'speakers': speakers, 'audios': audios, 'clips': clips}
 
 
@@ -84,6 +85,14 @@ class TestRelabel(unittest.TestCase):
     def test_unknown_symbol_raises(self):
         with self.assertRaises(ValueError):
             self.load([(0, .3, 'x', 'Q9', 'Q9', ['Q9'])])
+
+    def test_sequence_symbol_raises(self):
+        '''a:i maps to two phones (aː j); the loader does not split it.'''
+        with self.assertRaisesRegex(ValueError, 'several phones'):
+            self.load([(0, .3, 'x', 'a:i', 'a:i', ['a:i'])])
+
+    def test_01_table_for_hun(self):
+        self.assertIn('d_j', m.maus_mapping('hun'))
 
 
 class TestLoad(unittest.TestCase):
@@ -126,9 +135,20 @@ class TestLoad(unittest.TestCase):
 
     def test_language_table_used(self):
         '''ɚ is a vowel only in the English table.'''
-        data = prepared(self.folder, 'eng', [('e1', ENG)])
+        data = prepared(self.folder, 'eng', [('e1', ENG)], variety='eng-US')
         self.load(data, 'eng')
         self.assertEqual(self.phones(), [('h', 'onset'), ('ɚ', 'nucleus')])
+
+    def test_variety_table_used(self):
+        '''The clip's WebMAUS model decides the table: US 3` is not a
+        label of the GB model, so the GB clip fails.'''
+        words = [(0, .3, 'her', 'h 3`', 'h 3`', ['h', '3`'])]
+        us = prepared(self.folder, 'eng', [('u1', words)], variety='eng-US')
+        self.assertEqual(self.load(us, 'eng')['errors'], [])
+        gb = prepared(self.folder, 'eng', [('g1', words)], variety='eng-GB')
+        errors = self.load(gb, 'eng')['errors']
+        self.assertEqual(len(errors), 1)
+        self.assertIn('3`', errors[0]['error'])
 
     def test_rerun_skips(self):
         data = prepared(self.folder, 'nld', [('c1', NLD)])
@@ -204,9 +224,9 @@ class TestDutchSyllables(unittest.TestCase):
         return mas, counts
 
     def test_invalid_onset_corrected(self):
-        mas, counts = self.check([(0, .5, 'mopje',
-            [['m', 'O'], ['p', 'j', '@']])])
-        self.assertEqual(mas, ['m ɔ p', 'j ə'])
+        mas, counts = self.check([(0, .5, 'zange',
+            [['z', 'A'], ['N', '@']])])
+        self.assertEqual(mas, ['z ɑ ŋ', 'ə'])
         self.assertEqual(counts, {'corrected': 1})
 
     def test_valid_split_kept(self):
@@ -220,29 +240,29 @@ class TestDutchSyllables(unittest.TestCase):
     def test_no_vowel_kept(self):
         mas, counts = self.check([(0, .2, 'de', [['d']])])
         self.assertEqual(mas, ['d'])
-        self.assertEqual(list(counts), ['kept: phone sequence has no vowel '
+        self.assertEqual(list(counts), ['kept: phone sequence has no '
             'nucleus'])
 
     def test_load_reports_counts_and_positions(self):
         path = self.folder / 'c1.TextGrid'
-        write_syllabified(path, [(0, .5, 'mopje',
-            [['m', 'O'], ['p', 'j', '@']])])
+        write_syllabified(path, [(0, .5, 'zange',
+            [['z', 'A'], ['N', '@']])])
         data = prepared(self.folder, 'nld', [])
         data['audios'] = [{'filename': str(self.folder / 'c1.flac'),
             'sample_rate': 16000, 'n_channels': 1, 'duration': 500,
             'dataset': 'common_voice', 'language': 'nld', 'dialect': ''}]
         data['clips'] = [{'stem': 'c1', 'client_id': 'spk', 'sentence': '',
             'audio_filename': str(self.folder / 'c1.flac'),
-            'textgrid_filename': str(path)}]
+            'textgrid_filename': str(path), 'maus_variety': 'nld'}]
         with redirect_stdout(io.StringIO()):
             store = Store(path=self.folder / 'lmdb')
             report = m.load_prepared(data, 'nld', store)
         self.assertEqual(report['syllable_check'], {'corrected': 1})
         syllables = sorted(s.label for s in store.syllables.all())
-        self.assertEqual(syllables, ['j ə', 'm ɔ p'])
+        self.assertEqual(syllables, ['z ɑ ŋ', 'ə'])
         positions = {p.label: p.position for p in store.phones.all()}
-        self.assertEqual(positions['p'], 'coda')
-        self.assertEqual(positions['j'], 'onset')
+        self.assertEqual(positions['ŋ'], 'coda')
+        self.assertEqual(positions['z'], 'onset')
         with redirect_stdout(io.StringIO()): store.close()
 
 
