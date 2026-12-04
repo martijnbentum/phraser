@@ -1,5 +1,7 @@
 from functools import lru_cache
 
+import phone_mapper
+
 from . import phone_features
 
 
@@ -7,9 +9,10 @@ OTHER_PHONE_LABELS = ('', '(..)')
 
 
 def load_phone_types(language=None):
-    '''Return {label: 'vowel'|'consonant'} from the language's IPA feature
-    file, plus the non-speech placeholder labels mapped to 'other'.
-    '' or None means Dutch (see phone_features.resolve_language).'''
+    '''Return {label: 'vowel'|'consonant'|'other'} for a language: its
+    phone_mapper phones (diphthongs are vowels, non-speech labels other;
+    English: the phones of all varieties), the frozen table for hun and
+    pol, plus the placeholder labels as other. '' or None means Dutch.'''
     return dict(get_phone_types(language))
 
 
@@ -20,9 +23,16 @@ def get_phone_types(language=None):
 
 @lru_cache(maxsize=None)
 def _phone_types(language):
-    phone_types = {}
-    for label, info in phone_features.load_ipa_features(language).items():
-        phone_types[label] = info['type']
+    if language in phone_features.FROZEN_LANGUAGES:
+        phone_types = dict(phone_features.load_frozen_types(language))
+    else:
+        phone_types = {}
+        ids = (phone_features.ENGLISH_VARIETIES if language == 'eng'
+            else (language,))
+        for id in ids:
+            for label, phone in phone_mapper.language(id).phones.items():
+                phone_types[label] = phone_features.CATEGORY_TYPES[
+                    phone.category]
     for label in OTHER_PHONE_LABELS:
         phone_types[label] = 'other'
     return phone_types

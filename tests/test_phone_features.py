@@ -1,6 +1,7 @@
 import types
 import unittest
 
+import phone_mapper
 import syllabifier
 
 from phraser.corpora.cgn.build_cgn_awd_textgrid_db import cgn_to_ipa
@@ -10,42 +11,109 @@ from phraser.phonology.phone_types import (OTHER_PHONE_LABELS, PHONE_TYPES,
     get_phone_types)
 
 
-class TestLoadIpaFeatures(unittest.TestCase):
-    def test_loads_mapping(self):
-        data = phone_features.load_ipa_features()
-        self.assertIsInstance(data, dict)
-        self.assertGreater(len(data), 0)
+def make_phone(label, language='nld', dialect=''):
+    '''A stand-in phone whose audio has a language and dialect.'''
+    audio = types.SimpleNamespace(language=language, dialect=dialect)
+    phone = types.SimpleNamespace(label=label, audio=audio)
+    phone.language = Phone.language.fget(phone)
+    phone.phone_mapper_language = Phone.phone_mapper_language.fget(phone)
+    phone.ipa_phone = Phone.ipa_phone.fget(phone)
+    phone.linguistic_features = Phone.linguistic_features.fget(phone)
+    return phone
 
-    def test_cached_single_instance(self):
-        self.assertIs(phone_features.load_ipa_features(),
-                      phone_features.load_ipa_features())
 
-    def test_covers_phone_types(self):
-        '''Every vowel/consonant in PHONE_TYPES must have feature data.'''
-        data = phone_features.load_ipa_features()
-        need = {k for k, v in PHONE_TYPES.items()
-                if v in ('vowel', 'consonant')}
-        self.assertTrue(need.issubset(set(data)), need - set(data))
+class TestPhoneMapperId(unittest.TestCase):
+    def test_language_is_its_own_id(self):
+        for language in ('nld', 'deu', 'fra', 'ita', 'spa'):
+            self.assertEqual(phone_features.phone_mapper_id(language),
+                language)
 
-    def test_type_agrees_with_phone_types(self):
-        data = phone_features.load_ipa_features()
-        for label, kind in PHONE_TYPES.items():
-            if kind in ('vowel', 'consonant') and label in data:
-                self.assertEqual(data[label]['type'], kind, label)
+    def test_empty_language_is_dutch(self):
+        self.assertEqual(phone_features.phone_mapper_id(''), 'nld')
+        self.assertEqual(phone_features.phone_mapper_id(None), 'nld')
 
-    def test_covers_cgn_to_ipa_values(self):
-        data = phone_features.load_ipa_features()
-        mapped = set(cgn_to_ipa.values())
-        covered = mapped.issubset(data)
-        missing = mapped - set(data)
-        self.assertTrue(covered, missing)
+    def test_dutch_dialect_ignored(self):
+        self.assertEqual(phone_features.phone_mapper_id('nld', 'nl-BE'),
+            'nld')
 
-    def test_cgn_to_ipa_values_have_matching_phone_types(self):
-        data = phone_features.load_ipa_features()
+    def test_english_uses_variety(self):
+        self.assertEqual(phone_features.phone_mapper_id('eng', 'eng-GB'),
+            'eng-GB')
+
+    def test_english_without_variety_raises(self):
+        with self.assertRaises(ValueError):
+            phone_features.phone_mapper_id('eng', '')
+
+    def test_frozen_languages_have_no_id(self):
+        self.assertIsNone(phone_features.phone_mapper_id('hun'))
+        self.assertIsNone(phone_features.phone_mapper_id('pol'))
+
+    def test_unknown_language_raises(self):
+        with self.assertRaises(ValueError):
+            phone_features.phone_mapper_id('tur')
+
+
+class TestFeatureVector(unittest.TestCase):
+    def test_vector_is_phone_mapper_features(self):
+        phone = phone_mapper.language('nld').phones['p']
+        self.assertEqual(phone_features.get_feature_vector('p'),
+            tuple(phone.features.vector()))
+        self.assertEqual(len(phone_features.get_feature_vector('p')),
+            len(phone_features.FEATURE_ORDER))
+
+    def test_feature_order_is_phone_mapper_order(self):
+        self.assertIs(phone_features.FEATURE_ORDER,
+            phone_mapper.features.FEATURE_ORDER)
+
+    def test_unknown_or_non_speech_label_returns_none(self):
+        for label in ('', '(..)', 'nope'):
+            self.assertIsNone(phone_features.get_feature_vector(label))
+
+    def test_english_vector_depends_on_variety(self):
+        us = phone_features.get_feature_vector('ɛ', 'eng', 'eng-US')
+        au = phone_features.get_feature_vector('ɛ', 'eng', 'eng-AU')
+        self.assertNotEqual(us, au)
+
+    def test_frozen_language_has_no_vector(self):
+        self.assertIsNone(phone_features.get_feature_vector('ɕ', 'pol'))
+
+
+class TestPhoneTypes(unittest.TestCase):
+    def test_types_follow_phone_mapper_categories(self):
+        for language in ('nld', 'deu', 'fra', 'ita', 'spa'):
+            types_ = get_phone_types(language)
+            for label, phone in phone_mapper.language(language).phones.items():
+                expected = phone_features.CATEGORY_TYPES[phone.category]
+                self.assertEqual(types_[label], expected, (language, label))
+
+    def test_diphthong_is_vowel(self):
+        self.assertEqual(PHONE_TYPES['ɛi'], 'vowel')
+
+    def test_english_covers_every_variety(self):
+        types_ = get_phone_types('eng')
+        for id in phone_features.ENGLISH_VARIETIES:
+            for label in phone_mapper.language(id).phones:
+                self.assertIn(label, types_, (id, label))
+
+    def test_frozen_tables_load(self):
+        for language in phone_features.FROZEN_LANGUAGES:
+            types_ = get_phone_types(language)
+            self.assertEqual(types_['s'], 'consonant')
+            for label in OTHER_PHONE_LABELS:
+                self.assertEqual(types_[label], 'other')
+
+    def test_placeholders_are_other(self):
+        for label in OTHER_PHONE_LABELS:
+            self.assertEqual(PHONE_TYPES[label], 'other')
+
+    def test_dutch_table_is_default(self):
+        self.assertIs(PHONE_TYPES, get_phone_types('nld'))
+        self.assertIs(PHONE_TYPES, get_phone_types(None))
+
+    def test_cgn_to_ipa_values_are_dutch_phones(self):
         for label in set(cgn_to_ipa.values()):
-            phone_type = PHONE_TYPES.get(label)
-            self.assertIn(phone_type, ('vowel', 'consonant'), label)
-            self.assertEqual(PHONE_TYPES[label], data[label]['type'], label)
+            self.assertIn(PHONE_TYPES.get(label), ('vowel', 'consonant'),
+                label)
 
     def test_cgn_to_ipa_values_known_to_the_syllabifier(self):
         for label in set(cgn_to_ipa.values()):
@@ -58,176 +126,53 @@ class TestLoadIpaFeatures(unittest.TestCase):
             groups = syllabifier.resyllabify_phones([label, 'ɑ'], 'nl')
             self.assertEqual(sum(len(g) for g in groups), 2, label)
 
-    def test_entries_have_feature_matrix(self):
-        for label, info in phone_features.load_ipa_features().items():
-            self.assertIn('type', info, label)
-            self.assertIn('features', info, label)
-            for name, value in info['features'].items():
-                self.assertIn(value, ('+', '-', '0'), (label, name, value))
 
-
-class TestGetPhoneFeatures(unittest.TestCase):
-    def test_known_symbol(self):
-        info = phone_features.get_phone_features('p')
-        self.assertEqual(info['type'], 'consonant')
-        self.assertEqual(info['place'], 'bilabial')
-        self.assertEqual(info['features']['voice'], '-')
-
-    def test_strident_distinguishes_s_and_sh(self):
-        s = phone_features.get_phone_features('s')['features']
-        sh = phone_features.get_phone_features('ʃ')['features']
-        self.assertNotEqual(s['anterior'], sh['anterior'])
-        self.assertNotEqual(s['distributed'], sh['distributed'])
-
-    def test_unknown_symbol_returns_none(self):
-        self.assertIsNone(phone_features.get_phone_features(''))
-        self.assertIsNone(phone_features.get_phone_features('(..)'))
-        self.assertIsNone(phone_features.get_phone_features('nope'))
-
-    def test_cgn_specific_consonant_features(self):
-        info = phone_features.get_phone_features('g')
-        self.assertEqual(info['type'], 'consonant')
-        self.assertEqual(info['place'], 'velar')
-        self.assertEqual(info['manner'], 'plosive')
-        self.assertEqual(info['voicing'], 'voiced')
-
-    def test_cgn_specific_vowel_features(self):
-        central = phone_features.get_phone_features('ʉ')
-        self.assertEqual(central['backness'], 'central')
-        self.assertEqual(central['rounding'], 'rounded')
-        for label in ('iː', 'uː', 'yː', 'ɒː', 'ɑ̃ː', 'ɒ̃ː'):
-            info = phone_features.get_phone_features(label)
-            self.assertEqual(info['length'], 'long', label)
-            self.assertEqual(info['features']['long'], '+', label)
-        for label in ('œ̃', 'æ̃', 'ɑ̃ː', 'ɒ̃ː'):
-            info = phone_features.get_phone_features(label)
-            self.assertEqual(info['nasality'], 'nasal', label)
-            self.assertEqual(info['features']['nasal'], '+', label)
-
-
-class TestFeatureVector(unittest.TestCase):
-    def test_length_matches_feature_order(self):
-        v = phone_features.get_feature_vector('p')
-        self.assertEqual(len(v), len(phone_features.FEATURE_ORDER))
-
-    def test_values_are_numeric(self):
-        for value in phone_features.get_feature_vector('p'):
-            self.assertIn(value, (-1, 0, 1))
-
-    def test_positionally_aligned_with_names(self):
-        v = phone_features.get_feature_vector('p')
-        named = dict(zip(phone_features.FEATURE_ORDER, v))
-        self.assertEqual(named['voice'], -1)
-        self.assertEqual(named['consonantal'], 1)
-
-    def test_unknown_label_is_none(self):
-        self.assertIsNone(phone_features.get_feature_vector(''))
-        self.assertIsNone(phone_features.get_feature_vector('(..)'))
-        self.assertIsNone(phone_features.get_feature_vector('nope'))
-
-    def test_returns_tuple_and_is_cached(self):
-        self.assertIsInstance(phone_features.get_feature_vector('p'), tuple)
-        self.assertIs(phone_features.get_feature_vector('p'),
-                      phone_features.get_feature_vector('p'))
-
-    def test_feature_order_has_no_stress(self):
-        self.assertNotIn('stress', phone_features.FEATURE_ORDER)
-
-    def test_feature_order_matches_json_keys(self):
-        '''Every entry's feature keys must equal FEATURE_ORDER exactly, or
-        get_feature_vector would KeyError / misalign for that symbol.'''
-        expected = set(phone_features.FEATURE_ORDER)
-        self.assertEqual(len(expected), len(phone_features.FEATURE_ORDER),
-                         'FEATURE_ORDER has duplicate names')
-        for label, info in phone_features.load_ipa_features().items():
-            self.assertEqual(set(info['features']), expected, label)
-
-
-class TestPhoneProperty(unittest.TestCase):
+class TestPhoneProperties(unittest.TestCase):
     def test_features_not_persisted_metadata(self):
-        self.assertNotIn('linguistic_features', Phone.METADATA_FIELDS)
+        for name in ('ipa_phone', 'linguistic_features'):
+            self.assertNotIn(name, Phone.METADATA_FIELDS)
 
-    def test_property_resolves_by_label(self):
-        phone = types.SimpleNamespace(label='aː', language='nld')
-        info = Phone.linguistic_features.fget(phone)
-        self.assertEqual(info['type'], 'vowel')
-        self.assertEqual(info['length'], 'long')
+    def test_ipa_phone_is_phone_mapper_phone(self):
+        phone = make_phone('aː')
+        self.assertIs(phone.ipa_phone,
+            phone_mapper.language('nld').phones['aː'])
 
-    def test_property_none_for_unknown_label(self):
-        phone = types.SimpleNamespace(label='', language='nld')
-        self.assertIsNone(Phone.linguistic_features.fget(phone))
+    def test_ipa_phone_english_variety(self):
+        phone = make_phone('ɛ', 'eng', 'eng-AU')
+        self.assertEqual(phone.ipa_phone.language, 'eng-AU')
 
-    def test_type_property(self):
-        consonant = types.SimpleNamespace(label='p', language='nld')
-        vowel = types.SimpleNamespace(label='aː', language='nld')
-        unknown = types.SimpleNamespace(label='', language='nld')
-        self.assertEqual(Phone.type.fget(consonant), 'consonant')
-        self.assertEqual(Phone.type.fget(vowel), 'vowel')
-        self.assertIsNone(Phone.type.fget(unknown))
+    def test_ipa_phone_none_for_unknown_label_and_frozen_language(self):
+        self.assertIsNone(make_phone('nope').ipa_phone)
+        self.assertIsNone(make_phone('ɕ', 'pol').ipa_phone)
 
-    def test_linguistic_features_vector_property(self):
-        phone = types.SimpleNamespace(label='p', language='nld')
+    def test_no_audio_is_dutch(self):
+        phone = types.SimpleNamespace(audio=None)
+        self.assertEqual(Phone.language.fget(phone), 'nld')
+        self.assertEqual(Phone.phone_mapper_language.fget(phone), 'nld')
+
+    def test_linguistic_features(self):
+        features = make_phone('p').linguistic_features
+        self.assertEqual(features['voice'], '-')
+        self.assertIsNone(make_phone('(..)').linguistic_features)
+
+    def test_linguistic_features_vector(self):
+        phone = make_phone('p')
         self.assertEqual(Phone.linguistic_features_vector.fget(phone),
-                         phone_features.get_feature_vector('p'))
+            phone_features.get_feature_vector('p'))
+        self.assertIsNone(Phone.linguistic_features_vector.fget(
+            make_phone('nope')))
 
-    def test_linguistic_features_names_property(self):
-        phone = types.SimpleNamespace(label='p', language='nld')
-        self.assertEqual(Phone.linguistic_features_names.fget(phone),
-                         phone_features.FEATURE_ORDER)
+    def test_linguistic_features_names(self):
+        self.assertIs(Phone.linguistic_features_names.fget(make_phone('p')),
+            phone_features.FEATURE_ORDER)
 
-    def test_language_selects_table(self):
-        '''ɕ is Polish only; the same Phone property finds it there.'''
-        dutch = types.SimpleNamespace(label='ɕ', language='nld')
-        polish = types.SimpleNamespace(label='ɕ', language='pol')
-        self.assertIsNone(Phone.type.fget(dutch))
-        self.assertEqual(Phone.type.fget(polish), 'consonant')
-
-    def test_language_from_audio(self):
-        audio = types.SimpleNamespace(language='pol')
-        phone = types.SimpleNamespace(audio=audio)
-        self.assertEqual(Phone.language.fget(phone), 'pol')
-
-    def test_language_defaults_to_dutch(self):
-        no_language = types.SimpleNamespace(audio=types.SimpleNamespace(
-            language=''))
-        no_audio = types.SimpleNamespace(audio=None)
-        self.assertEqual(Phone.language.fget(no_language), 'nld')
-        self.assertEqual(Phone.language.fget(no_audio), 'nld')
-
-
-class TestLanguageTables(unittest.TestCase):
-    def test_default_is_dutch_file(self):
-        self.assertIs(phone_features.load_ipa_features(),
-            phone_features.load_ipa_features('nld'))
-        self.assertIs(phone_features.load_ipa_features(''),
-            phone_features.load_ipa_features('nld'))
-        self.assertEqual(phone_features.data_file('nld'), 'ipa_features.json')
-
-    def test_every_language_loads(self):
-        for language in phone_features.LANGUAGES:
-            data = phone_features.load_ipa_features(language)
-            self.assertGreater(len(data), 0, language)
-
-    def test_unknown_language_raises(self):
-        with self.assertRaises(ValueError):
-            phone_features.load_ipa_features('tur')
-
-    def test_phone_types_per_language(self):
-        for language in phone_features.LANGUAGES:
-            types_ = get_phone_types(language)
-            data = phone_features.load_ipa_features(language)
-            for label, info in data.items():
-                self.assertEqual(types_[label], info['type'], label)
-            for label in OTHER_PHONE_LABELS:
-                self.assertEqual(types_[label], 'other')
-
-    def test_dutch_phone_types_unchanged(self):
-        self.assertIs(PHONE_TYPES, get_phone_types('nld'))
-        self.assertIs(PHONE_TYPES, get_phone_types(None))
-
-    def test_feature_vector_per_language(self):
-        self.assertIsNone(phone_features.get_feature_vector('ɕ', 'nld'))
-        self.assertIsNotNone(phone_features.get_feature_vector('ɕ', 'pol'))
+    def test_type(self):
+        self.assertEqual(Phone.type.fget(make_phone('p')), 'consonant')
+        self.assertEqual(Phone.type.fget(make_phone('ɛi')), 'vowel')
+        self.assertEqual(Phone.type.fget(make_phone('')), 'other')
+        self.assertIsNone(Phone.type.fget(make_phone('nope')))
+        self.assertEqual(Phone.type.fget(make_phone('ɕ', 'pol')),
+            'consonant')
 
 
 if __name__ == '__main__':

@@ -45,12 +45,11 @@ diphthongs `a:i e:u o:i iu yu` become two-phone sequences (`aː j`, `eː ʋ`,
 - syllabifier `nl` does not accept `ɦ`, the 0.2 Dutch h. Add it to the
   Dutch profile (consonant, onset like `h`). Every other 0.2 Dutch label
   is accepted.
-- phraser's Dutch feature table (`phonology/data/ipa_features.json`) holds
-  old and new labels (ɒː and ɔː, ʉ and ʏ, g and ɡ) but not `ɦ`, `ɑ̃`, `ɔ̃`,
-  `ɛ̃` or the 0.2 Dutch MAUS labels `ãː õː ɔ̃ː ɛ̃ː əʊ`. The other languages'
-  tables also miss labels that 0.2 WebMAUS produces (German 17, English 26,
-  Italian, Spanish, French `ð θ`). The Dutch table was to stay unchanged;
-  adding `ɦ` changes it.
+- Phone types and features come from phone_mapper
+  (`phraser/phonology/phone_features.py`); every label in the CGN and
+  Common Voice stores (nld, deu, eng, fra, ita, spa) is a phone_mapper
+  phone. hun and pol keep frozen type tables until phone_mapper covers
+  them.
 - syllabifier's non-Dutch profiles miss many 0.2 labels (German short
   tense `i e o u y`, `ʁ`, tie-bar affricates; English `ɚ ɝ ɾ ʔ`; Italian
   and Spanish loans). phraser syllabifies Dutch only, so this does not
@@ -111,9 +110,9 @@ diphthongs `a:i e:u o:i iu yu` become two-phone sequences (`aː j`, `eː ʋ`,
 - Common Voice English: the 2,413 US-model clips with accents
   philippines, malaysia, bermuda, singapore, southatlandtic were not in
   the stress fix and still have unsplit `V` and `` 3` ``.
-- Feature tables: add the missing labels through
-  `scripts/build_ipa_features.py` and `scripts/ipa_declarations/`.
-- README: lines 228-229 (CGN import), 499-500 (feature tables).
+- Features: phone_mapper; phraser's own tables are removed (hun and pol
+  excepted).
+- README: lines 228-229 (CGN import).
 - Tests: `test_phone_features`, `test_ipa_labels`, `test_common_voice_load`,
   `test_build_cgn_awd_textgrid_db`; full suite green.
 

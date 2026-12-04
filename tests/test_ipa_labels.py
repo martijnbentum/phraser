@@ -2,8 +2,11 @@ import json
 import unittest
 from importlib import resources
 
+import phone_mapper
+
 from phraser.phonology.ipa_labels import normalize_ipa_label
 from phraser.phonology.ipa_labels import normalize_ipa_sequence
+from phraser.phonology.phone_features import ENGLISH_VARIETIES
 
 
 class TestNormalizeIpaLabel(unittest.TestCase):
@@ -34,14 +37,13 @@ class TestNormalizeIpaLabel(unittest.TestCase):
     def test_sequence(self):
         self.assertEqual(normalize_ipa_sequence('tʃ a'), 't͡ʃ a')
 
-    def test_dutch_feature_keys_unchanged(self):
-        source = resources.files('phraser.phonology.data')
-        source = source.joinpath('ipa_features.json')
-        keys = json.loads(source.read_text(encoding='utf-8'))
-        changed = [key for key in keys if normalize_ipa_label(key) != key]
-        self.assertEqual(changed, [])
+    def test_phone_mapper_phone_labels_normalised(self):
+        for id in ('nld', 'deu', 'fra', 'ita', 'spa') + ENGLISH_VARIETIES:
+            labels = phone_mapper.language(id).phones
+            changed = [k for k in labels if normalize_ipa_label(k) != k]
+            self.assertEqual(changed, [], id)
 
-    def test_language_feature_keys_normalised(self):
+    def test_frozen_table_keys_normalised(self):
         source = resources.files('phraser.phonology.data')
         for path in source.iterdir():
             if not path.name.startswith('ipa_features_'): continue

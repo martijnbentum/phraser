@@ -495,37 +495,35 @@ function warns once that cached matrices remain in memory. Use
 
 ### Access phone linguistic features
 
-A `Phone` exposes static IPA reference data, derived purely from its label
-(no audio, distinct from the neural `embedding(...)` above). The data lives
-in `phraser/phonology/data/ipa_features.json` and is regenerated with
-`python -m scripts.build_ipa_features`.
+A `Phone` looks up its label in phone_mapper (no audio, distinct from the
+neural `embedding(...)` above). phone_mapper owns the phones and their
+features; phraser keeps no feature table of its own. The phone_mapper
+language is the audio's language (Dutch when empty); English uses the
+variety in `Audio.dialect` (`eng-US`, `eng-GB`, `eng-AU`, `eng-NZ`,
+`eng-SC`). Hungarian and Polish are not in phone_mapper yet: phraser keeps
+their frozen type tables, and their phones have no `ipa_phone` or features.
 
 ```python
-from phraser import Phone
-
-phone = Phone(label="p", start=0, end=100, save=False)
-
-phone.type                       # 'consonant' (or 'vowel'), None if unknown
-phone.linguistic_features        # full reference dict: type, place, manner,
-                                 # voicing, and the 'features' sub-dict
-phone.linguistic_features["place"]   # 'bilabial'
+phone.type                    # 'vowel', 'consonant' or 'other'; None if unknown
+phone.ipa_phone               # the phone_mapper Phone, None if unknown
+phone.ipa_phone.scales        # height, backness, ... (per diphthong part)
+phone.ipa_phone.as_dict()     # plain data (JSON)
+phone.linguistic_features     # phone_mapper Features; ['voice'] -> '+'
 ```
 
-For the binary distinctive-feature matrix as a numeric vector (Hayes-style,
-`+1 / -1 / 0`, where `0` = not applicable):
+For the binary distinctive features as a numeric vector (Hayes,
+`+1 / -1 / 0`, where `0` = not applicable or left open):
 
 ```python
-phone.linguistic_features_vector   # tuple of +1/-1/0 in canonical order
-phone.linguistic_features_names    # feature names, positionally aligned
+phone.linguistic_features_vector   # tuple of +1/-1/0 in feature order
+phone.linguistic_features_names    # phone_mapper FEATURE_ORDER
 
 dict(zip(phone.linguistic_features_names, phone.linguistic_features_vector))
-# {'syllabic': -1, 'consonantal': 1, 'voice': -1, ...}
+# {'syllabic': -1, 'long': -1, 'consonantal': 1, ...}
 ```
 
-`linguistic_features_vector` covers only the distinctive-feature matrix (the
-`features` sub-dict), not the articulatory descriptors. Both
 `linguistic_features` and `linguistic_features_vector` return `None` for an
-unknown label (e.g. `''` or `'(..)'` placeholders).
+unknown or non-speech label (e.g. `''` or `'(..)'`).
 
 Stress is **not** part of this matrix - it is suprasegmental and lives on the
 syllable. `Phone.stress` reads it from the parent syllable, so every phone in
@@ -535,8 +533,8 @@ the syllable (including consonants) reports the same value:
 phone.stress   # 'unstressed' / 'primary' / 'secondary' / 'unknown'
 ```
 
-The underlying helpers (`get_phone_features`, `get_feature_vector`,
-`FEATURE_ORDER`) live in `phraser.phonology.phone_features`.
+The underlying helpers (`get_phone`, `get_feature_vector`,
+`phone_mapper_id`) live in `phraser.phonology.phone_features`.
 
 ## Copy recording materials to another store
 

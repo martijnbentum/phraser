@@ -11,14 +11,13 @@ across languages:
   schwa) becomes U+0303 (combining tilde).
 - Unicode NFC: base letter plus combining mark (a + U+0303) and the
   precomposed letter (U+00E3) become the same string, composed where a
-  single code point exists (ã, ç) and decomposed otherwise (ɛ̃, ə̃). The
-  Dutch ipa_features.json keys are already NFC (ç is U+00E7).
+  single code point exists (ã, ç) and decomposed otherwise (ɛ̃, ə̃).
 - Affricates get a tie bar: tʃ -> t͡ʃ, dʒ -> d͡ʒ, ts -> t͡s, dz -> d͡z.
   MAUS writes gemination on the stop (tːʃ); it moves behind the affricate
   (t͡ʃː).
 - Palatalisation precedes length: tːʲ -> tʲː.
 
-The Dutch ipa_features.json keys are already in this form.
+phone_mapper's phone labels are already in this form.
 '''
 import re
 import unicodedata

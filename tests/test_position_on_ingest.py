@@ -41,7 +41,7 @@ class TestPositionOnIngest(unittest.TestCase):
     def test_assigns_positions_during_ingest(self):
         syllable = make_syllable(0, 400)
         phones = [make_phone('s', 0, 100), make_phone('t', 100, 200),
-                  make_phone('a', 200, 300), make_phone('r', 300, 400)]
+                  make_phone('aː', 200, 300), make_phone('r', 300, 400)]
         textgrid_to_segments.find_and_add_phones_to_syllable(syllable, phones,
             save_to_db=False)
         self.assertEqual([p.position for p in phones],
@@ -50,7 +50,7 @@ class TestPositionOnIngest(unittest.TestCase):
 
     def test_opt_out_leaves_positions_unknown(self):
         syllable = make_syllable(0, 200)
-        phones = [make_phone('t', 0, 100), make_phone('a', 100, 200)]
+        phones = [make_phone('t', 0, 100), make_phone('aː', 100, 200)]
         textgrid_to_segments.find_and_add_phones_to_syllable(syllable, phones,
             save_to_db=False, assign_positions=False)
         self.assertEqual([p.position for p in phones], ['unknown', 'unknown'])
@@ -59,7 +59,7 @@ class TestPositionOnIngest(unittest.TestCase):
         '''An unknown phone label raises ValueError inside assignment; the
         loader should swallow it and leave phones at the default.'''
         syllable = make_syllable(0, 200)
-        phones = [make_phone('zzz', 0, 100), make_phone('a', 100, 200)]
+        phones = [make_phone('zzz', 0, 100), make_phone('aː', 100, 200)]
         textgrid_to_segments.find_and_add_phones_to_syllable(syllable, phones,
             save_to_db=False)
         self.assertEqual([p.position for p in phones], ['unknown', 'unknown'])
@@ -130,10 +130,10 @@ class TestTextGridStoreBoundStaging(unittest.TestCase):
             names=['ORT-MAU', 'KAN-MAU', 'MAS', 'MAU'],
             tiers=[
                 Tier([interval('hello', 0, .5), interval('world', .5, 1)]),
-                Tier([interval('h e', 0, .5), interval('w d', .5, 1)]),
+                Tier([interval('ɦ eː', 0, .5), interval('ʋ d', .5, 1)]),
                 Tier([interval('hel', 0, .5), interval('wor', .5, 1)]),
-                Tier([interval('h', 0, .25), interval('e', .25, .5),
-                    interval('w', .5, .75), interval('d', .75, 1),
+                Tier([interval('ɦ', 0, .25), interval('eː', .25, .5),
+                    interval('ʋ', .5, .75), interval('d', .75, 1),
                     interval('x', 1.0, 1.1)]),
             ])
         loader = textgrid_to_segments.textgrid_filename_to_database_objects
@@ -169,6 +169,7 @@ class TestTextGridStoreBoundStaging(unittest.TestCase):
             audio = make_audio(self.store, filename=f'{language}.wav',
                 save=False)
             audio.language = language
+            if language == 'eng': audio.dialect = 'eng-US'
             speaker = make_speaker(self.store)
             with patch.object(textgrid_to_segments, 'load_textgrid',
                     return_value=tg), redirect_stdout(io.StringIO()):
@@ -186,10 +187,10 @@ class TestTextGridStoreBoundStaging(unittest.TestCase):
             names=['ORT-MAU', 'KAN-MAU', 'MAS', 'MAU'],
             tiers=[
                 Tier([interval('hello', 0, .5)]),
-                Tier([interval('h e', 0, .5)]),
+                Tier([interval('ɦ eː', 0, .5)]),
                 Tier([interval('hel', 0, .5), interval('lo', .5, .75)]),
-                Tier([interval('h', 0, .25), interval('e', .25, .5),
-                    interval('l', .5, .625), interval('o', .625, .75)]),
+                Tier([interval('ɦ', 0, .25), interval('eː', .25, .5),
+                    interval('l', .5, .625), interval('oː', .625, .75)]),
             ])
         loader = textgrid_to_segments.textgrid_filename_to_database_objects
         audio, speaker = make_audio(self.store, save=False), make_speaker(
@@ -202,7 +203,7 @@ class TestTextGridStoreBoundStaging(unittest.TestCase):
         phrase = [i for i in items if i.object_type == 'Phrase'][0]
         orphan = [i for i in items if i.label == 'lo'][0]
         self.assertEqual(orphan.parent_id, EMPTY_ID)
-        orphan_phones = [i for i in items if i.label in ('l', 'o')]
+        orphan_phones = [i for i in items if i.label in ('l', 'oː')]
         self.assertEqual(len(orphan_phones), 2)
         for phone in orphan_phones:
             self.assertEqual(phone.parent_id, orphan.identifier)

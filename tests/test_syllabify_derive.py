@@ -86,7 +86,7 @@ APRIL_PHONES = [('ɑ', 0, 100), ('p', 100, 200), ('r', 200, 300),
 APRIL_SYLS = [(0, 200), (200, 500)]
 
 # --- het ei: h ɛ t ɛi ; connected speech moves /t/ into 'ei' ------------------
-HETEI_PHONES = [('h', 0, 80), ('ɛ', 80, 180), ('t', 180, 260),
+HETEI_PHONES = [('ɦ', 0, 80), ('ɛ', 80, 180), ('t', 180, 260),
     ('ɛi', 260, 500)]
 HETEI_WORDS = [('het', 0, 260), ('ei', 260, 500)]
 HETEI_SYLS = [(0, 260), (260, 500)]
@@ -222,7 +222,7 @@ class TestDeriveWordsAndSyllablesForPhrase(StoreTestCase):
 
     def test_t_migrated_to_ei(self):
         self.assertEqual(labels_per_syllable(self.by_label['het']),
-            [['h', 'ɛ']])
+            [['ɦ', 'ɛ']])
         self.assertEqual(labels_per_syllable(self.by_label['ei']),
             [['t', 'ɛi']])
 
@@ -246,7 +246,7 @@ class TestDeriveWordsAndSyllablesForPhrase(StoreTestCase):
 
     def test_donor_untouched(self):
         self.assertEqual(labels_per_syllable(self.words[0]),
-            [['h', 'ɛ', 't']])
+            [['ɦ', 'ɛ', 't']])
         self.assertEqual((self.words[0].start, self.words[0].end), (0, 260))
 
     def test_reduced_word_goes_empty_zero_width(self):

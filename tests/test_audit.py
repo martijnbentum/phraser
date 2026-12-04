@@ -55,7 +55,7 @@ class AuditCase(unittest.TestCase):
         return {'audio_id': self.audio.identifier,
             'speaker_id': speaker.identifier, 'store': self.store}
 
-    def make_tree(self, start=0, phone_spans=None, speaker=None, label='a'):
+    def make_tree(self, start=0, phone_spans=None, speaker=None, label='aː'):
         '''Build a tree whose phones can be misaligned on purpose.'''
         identity = self.identity(speaker)
         spans = phone_spans or [(start, start + 50), (start + 50, start + 100)]
@@ -232,11 +232,11 @@ class TestQualityChecks(AuditCase):
         _, _, syllable, _ = self.make_tree()
         result = check_syllable_label_matches_phones(self.data())
         self.assertEqual(result.findings, [])
-        syllable.label = 'a a'
+        syllable.label = 'aː aː'
         self.store.save(syllable, overwrite=True)
         result = check_syllable_label_matches_phones(self.data())
         self.assertEqual(result.findings, [])
-        syllable.label = 'b a'
+        syllable.label = 'b aː'
         self.store.save(syllable, overwrite=True)
         result = check_syllable_label_matches_phones(self.data())
         self.assertEqual(result.n_findings, 1)
@@ -303,13 +303,13 @@ class TestOutliers(AuditCase):
         for index in range(n_phones):
             phone_start = start + duration * index // n_phones
             phone_end = start + duration * (index + 1) // n_phones
-            phones.append(Phone('a', phone_start, phone_end,
+            phones.append(Phone('aː', phone_start, phone_end,
                 **self.identity()))
         syllable.add_children(phones)
         self.store.save_many([syllable] + phones)
         return syllable
 
-    def make_phones(self, n, duration, start=0, speaker=None, label='a'):
+    def make_phones(self, n, duration, start=0, speaker=None, label='aː'):
         '''Save phones in a row, without a tree, and return the next start.'''
         phones = []
         for index in range(n):
@@ -322,7 +322,7 @@ class TestOutliers(AuditCase):
 
     def test_flags_extreme_duration_and_reports_every_k(self):
         start = self.make_phones(100, 80)
-        self.store.save(Phone('a', start, start + 2000, **self.identity()))
+        self.store.save(Phone('aː', start, start + 2000, **self.identity()))
         result = check_outliers_phone(self.data())
         self.assertEqual(result.n_findings, 1)
         finding = result.findings[0]
@@ -337,7 +337,7 @@ class TestOutliers(AuditCase):
         start = self.make_phones(100, 80)
         with redirect_stdout(io.StringIO()):
             before = audit_store(self.store, save=False)
-        self.store.save(Phone('a', start, start + 2000, **self.identity()))
+        self.store.save(Phone('aː', start, start + 2000, **self.identity()))
         with redirect_stdout(io.StringIO()):
             after = audit_store(self.store, save=False)
         comparison = compare_reports(before, after)

@@ -1,6 +1,7 @@
 '''The speech segment levels: Phrase > Word > Syllable > Phone.'''
 
 from ..phonology import phone_features
+from ..phonology.phone_types import get_phone_types
 from .. import query
 from .. import utils
 from ..storage.key_helper import EMPTY_ID
@@ -165,45 +166,53 @@ class Phone(Segment):
 
     @property
     def language(self):
-        '''ISO code of the IPA feature table for this phone: its audio's
-        language, Dutch when the audio has none.'''
+        '''ISO code of this phone's language: its audio's language, Dutch
+        when the audio has none.'''
         audio = self.audio
         return phone_features.resolve_language(audio.language if audio
             else None)
 
     @property
-    def linguistic_features(self):
-        '''Static IPA reference info for this phone's label (articulatory
-        descriptors + binary distinctive-feature matrix), or None if the
-        label is not a known IPA symbol.
+    def phone_mapper_language(self):
+        '''The phone_mapper language of this phone ('nld', 'eng-GB', ...;
+        English from the audio's dialect), None for hun and pol.'''
+        audio = self.audio
+        if audio is None: return phone_features.phone_mapper_id()
+        return phone_features.phone_mapper_id(audio.language, audio.dialect)
 
-        NB: the binary distinctive-feature matrix is verified against the
-        panphon reference (~98.4% agreement); a few contested features
-        (laryngeals, central/low vowels) reflect convention choices - see
-        phone_features. The 'type' field and articulatory descriptors are
-        reliable.'''
-        return phone_features.get_phone_features(self.label, self.language)
+    @property
+    def ipa_phone(self):
+        '''The phone_mapper Phone for this label in its language (features,
+        scales, descriptors, status; as_dict() for plain data), or None
+        for an unknown label.'''
+        return phone_features.get_phone(self.label,
+            self.phone_mapper_language)
 
     @property
     def type(self):
-        '''Phone type ('vowel' or 'consonant') for this phone's label, or
-        None if the label is not a known IPA symbol.'''
-        info = phone_features.get_phone_features(self.label, self.language)
-        return info['type'] if info else None
+        '''Phone type ('vowel', 'consonant' or 'other') for this phone's
+        label, or None if the label is unknown in its language.'''
+        return get_phone_types(self.language).get(self.label)
+
+    @property
+    def linguistic_features(self):
+        '''The phone_mapper Features of this phone (features['voice'] is
+        '+', '-' or '0'), or None for an unknown or non-speech label.'''
+        phone = self.ipa_phone
+        return None if phone is None else phone.features
 
     @property
     def linguistic_features_vector(self):
-        '''The binary distinctive-feature matrix of ``linguistic_features``
-        (its ``features`` sub-dict, not the articulatory descriptors) as a
-        numeric tuple (+1/-1/0, 0 = not applicable) in
-        linguistic_features_names order, or None for an unknown label.
-        Distinct from neural embeddings (see ``embedding``).'''
-        return phone_features.get_feature_vector(self.label, self.language)
+        '''linguistic_features as a tuple of +1/-1/0 in
+        linguistic_features_names order, or None. Distinct from neural
+        embeddings (see ``embedding``).'''
+        features = self.linguistic_features
+        return None if features is None else tuple(features.vector())
 
     @property
     def linguistic_features_names(self):
-        '''Canonical feature names, positionally aligned with
-        linguistic_features_vector.'''
+        '''Feature names (phone_mapper FEATURE_ORDER), positionally aligned
+        with linguistic_features_vector.'''
         return phone_features.FEATURE_ORDER
 
     @property
