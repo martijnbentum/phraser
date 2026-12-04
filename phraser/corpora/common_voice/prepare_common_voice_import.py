@@ -140,7 +140,8 @@ def prepare(iso, max_clips=None, max_per_speaker=None, base=None):
     '''Return {'speakers', 'audios', 'clips', 'report'} for one language.
 
     speakers  speaker infos (models.Speaker kwargs) of selected clips
-    audios    audio infos (models.Audio kwargs), one per selected clip
+    audios    audio infos (models.Audio kwargs), one per selected clip;
+              dialect is the clip's maus_variety
     clips     {'stem', 'client_id', 'sentence', 'audio_filename',
               'textgrid_filename', 'maus_variety'} per selected clip;
               maus_variety is the phone_mapper language of the clip's
@@ -165,14 +166,15 @@ def prepare(iso, max_clips=None, max_per_speaker=None, base=None):
         stem = row['stem']
         audio_filename = str(folder / 'clips' / f'{stem}.flac')
         sample_rate, n_channels, duration = durations[stem]
+        variety = maus_variety(iso, row['accent'])
         audios.append({'filename': audio_filename, 'sample_rate': sample_rate,
             'n_channels': n_channels, 'duration': duration,
-            'dataset': DATASET, 'language': iso, 'dialect': ''})
+            'dataset': DATASET, 'language': iso, 'dialect': variety})
         clips.append({'stem': stem, 'client_id': row['client_id'],
             'sentence': row['sentence'], 'audio_filename': audio_filename,
             'textgrid_filename': str(folder / 'textgrids'
                 / f'{stem}.TextGrid'),
-            'maus_variety': maus_variety(iso, row['accent'])})
+            'maus_variety': variety})
     varieties = Counter(clip['maus_variety'] for clip in clips)
     report = {'iso': iso, 'n_rows': len(rows), 'n_usable': len(usable),
         'n_selected': len(selected), 'n_speakers': len(speakers),

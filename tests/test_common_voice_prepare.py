@@ -136,6 +136,7 @@ class TestPrepare(PrepareTestCase):
         self.assertTrue(clip['textgrid_filename'].endswith(
             'nld/textgrids/c1.TextGrid'))
         self.assertEqual(clip['maus_variety'], 'nld')
+        self.assertEqual(audio['dialect'], 'nld')
         self.assertEqual(report['varieties'], {'nld': 2})
 
     def test_english_variety_per_clip(self):
@@ -151,6 +152,9 @@ class TestPrepare(PrepareTestCase):
             'c3': 'eng-US', 'c4': 'eng-US'})
         self.assertEqual(result['report']['varieties'],
             {'eng-GB': 2, 'eng-US': 2})
+        dialects = [a['dialect'] for a in result['audios']]
+        self.assertEqual(dialects, [varieties[c['stem']]
+            for c in result['clips']])
 
     def test_unknown_english_accent_raises(self):
         self.write('eng', OLD_HEADER, [row('a', 'c1', accent='mars')])
