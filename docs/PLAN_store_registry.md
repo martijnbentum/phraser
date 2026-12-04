@@ -97,17 +97,32 @@ Tests: `tests/test_store_load_builder.py` (`TestGarbageCollection`),
 `tests/test_store_registry.py`; 652 tests pass.
 
 ### Measurements (fancypants, Python 3.12, copies in
-`/scratch/mbentum/bench_load_20261201/stores/`; taken with gc.freeze)
+`/scratch/mbentum/bench_load_20261201/stores/`)
 
-| | d55b81b (`load-speedup-3`) | `shared-store-registry` |
-|---|---|---|
-| full preload CGN / CV English | 383 / 191 s | 258 / 127 s |
-| open CGN, CV English, CV French in one process | 20.9 / 48.7 / 69.3 s | 15.0 / 7.1 / 2.4 s |
-| reopen CV French after close, others open | 53.4 s | 2.3 s |
-| workload after closing one store | 122.9 s | 26.5 s |
+CGN, CV English and CV French fully preloaded in one process (85M
+objects), then workloads; `bench3/bench_three.py`, one run per version.
+pre = `pre-load-speedup`; freeze = 79639dc; current = e84c940 (pause only,
+generated loader, plain key scan).
 
-Checksums of every 1000th object per class are identical to d55b81b for
-CGN, CV English and CV French. Loading in threads is not faster (3.12:
+| step | pre | freeze | current |
+|---|---|---|---|
+| open CGN (key scan) | 20.6 s | 14.8 s | 14.8 s |
+| preload CGN / CV English / CV French | 898 / 608 / 226 s | 267 / 142 / 39 s | 273 / 155 / 37 s |
+| total preload | 1732 s | 448 s | 466 s |
+| gc during preload (longest pause) | 605 s (112 s) | 7.5 s (1.6 s) | 37 s (12 s) |
+| memory after loading | 98 GB | 69 GB | 69 GB |
+| navigate 1M words (`parent`, `children`) | 11.1 s | 11.4 s | 8.6 s |
+| allocate 20M long-lived objects | 131 s | 25 s | 75 s (one 67 s pause) |
+| full `gc.collect` | 88 s | 0.4 s | 49 s |
+| close CV French | n/a | 9.6 s | 2.4 s |
+
+The progress bar in the key scan cost about 5 s per CGN open (20.1 s with
+it, 14.8 s without). Record decoding alone (1.5M CGN records, Python 3.14
+local): pre 3.90 s, prepared structs with `__dict__.update` 3.09 s,
+generated loader 1.40 s.
+
+Checksums of every 1000th object per class are identical for pre, freeze
+and current on CGN, CV English and CV French. Loading in threads is not faster (3.12:
 185 s sequential, 234 s threaded; free-threaded 3.14 with `PYTHON_GIL=0`:
 181 s threaded).
 

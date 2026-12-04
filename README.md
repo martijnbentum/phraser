@@ -162,6 +162,14 @@ loading is deferred, not model-object loading. `repr(store)` is cheap;
 `store.close()` closes the store for every user of it; `Store(path)` opens
 it again. `close_stores()` closes all open stores.
 
+Loads of more than 100,000 uncached keys pause garbage collection while
+they run. After a large preload, a job that creates many long-lived
+objects pays a full collection now and then: about a minute per ~20M new
+objects with 85M objects loaded (Python 3.12). A job that does not edit
+stores can avoid this by calling `gc.freeze()` in its own script after
+preloading; frozen objects are never collected, so do not freeze in jobs
+that edit, delete or repair.
+
 Open stores before starting threads: `Store(path)` is not safe for a
 concurrent first open of the same path from several threads (lookup and
 open are separate steps), and there is no lock.
