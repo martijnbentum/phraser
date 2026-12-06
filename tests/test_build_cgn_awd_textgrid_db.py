@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 import wave
 
+import soundfile
 from textgrid import IntervalTier, TextGrid
 
 from phraser import Store, models
@@ -351,9 +352,16 @@ class TestLabelsFlagsAndClipping(unittest.TestCase):
         self.assertTrue(right.syllables[0].missing_shared_phone)
         self.assertEqual(report.counts['words_missing_shared_plosive'], 2)
 
-    def test_wav_end_is_the_last_whole_millisecond(self):
+    def test_wav_end_is_rounded_up_to_a_whole_millisecond(self):
         path = Path(self.directory.name) / 'short.wav'
         write_wav(path, seconds=0.50007)
+        self.assertEqual(builder.wav_end_milliseconds(path), 501)
+        write_wav(path, seconds=0.5)
+        self.assertEqual(builder.wav_end_milliseconds(path), 500)
+
+    def test_wav_end_reads_a_law_telephone_audio(self):
+        path = Path(self.directory.name) / 'alaw.wav'
+        soundfile.write(str(path), [0.0] * 4000, 8000, subtype='ALAW')
         self.assertEqual(builder.wav_end_milliseconds(path), 500)
 
 

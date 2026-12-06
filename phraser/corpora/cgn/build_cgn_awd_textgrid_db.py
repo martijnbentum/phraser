@@ -7,13 +7,14 @@ from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
 import json
+import math
 from pathlib import Path
-import wave
 
 from dutch_text_clean import clean
 from phone_mapper import language
 from syllabifier import resyllabify_phones
 from progressbar import progressbar
+import soundfile
 from textgrid import TextGrid
 
 from phraser import Store, models
@@ -326,9 +327,9 @@ def _milliseconds(seconds):
 
 
 def wav_end_milliseconds(filename):
-    '''Return the last whole millisecond inside a WAV, from its frames.'''
-    with wave.open(str(filename)) as wav:
-        return wav.getnframes() * 1000 // wav.getframerate()
+    '''Return the WAV end from its frame count, rounded up to a whole ms.'''
+    info = soundfile.info(str(filename))
+    return math.ceil(info.frames * 1000 / info.samplerate)
 
 
 def _interval_index_at_start(intervals, starts, timestamp):
@@ -610,7 +611,7 @@ def _speaker_phrase_trees(ort_tier, awd_tiers, audio, speaker, awd_path,
 def textgrids_to_phrase_trees(ort_textgrid, awd_textgrid, audio, speakers,
     awd_path, store, report=None, wav_end=None):
     '''Create staged Phrase trees from one paired ORT/AWD recording.
-    wav_end:  last millisecond inside the WAV; later ends are clipped to it
+    wav_end:  WAV end in milliseconds; later ends are clipped to it
     '''
     report = report or ImportReport()
     ort_tiers = ort_speaker_tiers(ort_textgrid)
