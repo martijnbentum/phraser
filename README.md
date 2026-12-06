@@ -235,7 +235,7 @@ The AWD builder takes phrase boundaries from the speaker tiers in `.ort`,
 word and phone timing from the matching speaker, `_FON`, and `_SEG` tiers in
 `.awd`, and maps CGN phones to IPA with phone_mapper's Dutch `cgn_sampa`
 alphabet (`language('nld')`). Syllable tiers are derived during import with
-`syllabifier` (Dutch, method `maximal_onset`).
+`syllabifier` (Dutch, its default method `rules`).
 
 The builder is a Python/IPython workflow rather than a CLI. It recursively
 collects files below `audio_dir`, `awd_dir`, and `ort_dir`, then matches them

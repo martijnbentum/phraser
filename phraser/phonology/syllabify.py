@@ -1,4 +1,4 @@
-'''Maximal-onset (re)syllabification of stored segments.
+'''(Re)syllabification of stored segments.
 
 Syllabification here only regroups phones: phones keep their labels and
 times, and each one is reassigned to a syllable. All spans follow from that
@@ -7,8 +7,8 @@ phrase spans its syllables or phones. A syllable boundary is therefore a
 split point in the phone sequence (ɑ p | r ɪ l -> ɑ | p r ɪ l moves p to the
 second syllable); its time is wherever the phones put it.
 
-The grouping comes from the syllabifier package with an explicit method
-(DUTCH_METHOD). Only Dutch is implemented; other languages raise
+The grouping comes from the syllabifier package with its default method
+for the language. Only Dutch is implemented; other languages raise
 NotImplementedError. apply_new_syllable_boundaries takes a grouping from any
 source. Onset/nucleus/coda positions use the Dutch phone_types.PHONE_TYPES,
 which agrees with the syllabifier on every phone it accepts; with a second
@@ -54,10 +54,6 @@ from . import syllable_structure
 
 # Phraser's language names for Dutch (CGN stores use '' for Dutch).
 DUTCH = ('dutch', 'nld', '')
-# Longest legal onset: dutch_syllabifier's grouping plus the pj tj kj ʋr
-# onsets. syllabifier's default for Dutch is the CELEX-trained classifier;
-# phraser keeps maximal onset until the choice is made explicitly.
-DUTCH_METHOD = 'maximal_onset'
 
 
 # ------------------------------- repair ---------------------------------
@@ -75,7 +71,7 @@ class RepairOutcome:
     @property
     def ok(self):
         '''True if the word's boundaries are correct after this call: either
-        they were already correct, or the maximal-onset boundaries were
+        they were already correct, or the syllabifier's boundaries were
         applied.'''
         return self.result.ok or self.applied
 
@@ -99,8 +95,7 @@ def repair_word_syllables(word, language='dutch'):
     invariant). A count change is reported via outcome.count_mismatch and left
     unapplied rather than raising.
     '''
-    result = syllabifier.analyse_word(word, _language_code(language),
-        DUTCH_METHOD)
+    result = syllabifier.analyse_word(word, _language_code(language))
     applied = False
     if not result.ok and result.suggested_groups is not None \
             and len(word.syllables) == len(result.suggested_groups):
@@ -245,8 +240,7 @@ def _language_code(language):
 def _group_phones(language_code, phones, what):
     '''The syllabifier's phone groups. Its ValueError is re-raised with
     `what` (e.g. "word 'st' (0-200 ms)") added as context.'''
-    try: return syllabifier.resyllabify_phones(phones, language_code,
-        DUTCH_METHOD)
+    try: return syllabifier.resyllabify_phones(phones, language_code)
     except ValueError as error:
         raise ValueError(f'cannot syllabify {what}: {error}') from error
 

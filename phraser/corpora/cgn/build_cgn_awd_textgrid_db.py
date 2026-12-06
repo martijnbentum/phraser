@@ -20,7 +20,6 @@ from phraser import audio as audio_helper
 from phraser import locations, utils
 from phraser.overlap import set_overlap_codes
 from phraser.phonology import syllable_structure
-from phraser.phonology.syllabify import DUTCH_METHOD
 
 
 ORT_NON_SPEAKER_TIERS = {'BACKGROUND', 'COMMENT'}
@@ -363,7 +362,7 @@ def _add_syllables(word, phones, report, context):
     if not phones: return
     fallback = False
     try:
-        groups = resyllabify_phones(phones, 'nl', DUTCH_METHOD)
+        groups = resyllabify_phones(phones, 'nl')
     except ValueError as error:
         groups = [phones]
         fallback = True
