@@ -8,6 +8,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
+import wave
 
 from dutch_text_clean import clean
 from phone_mapper import language
@@ -30,6 +31,7 @@ cgn_to_ipa = {label: _CGN_SAMPA.to_ipa(label)
     for label in _CGN_SAMPA.labels()}
 MAPPING_KEYS = sorted(cgn_to_ipa, key=len, reverse=True)
 RESUME_AUDIT_COUNT = 3
+SHARED_PLOSIVE_MARK = '_'
 cgn_audio_dir = locations.cgn_audio
 cgn_ort_dir = locations.cgn_ort_directory
 cgn_awd_dir = locations.cgn_awd_directory
@@ -288,18 +290,45 @@ def map_cgn_transcription(text, report=None, **context):
     return ''.join(output)
 
 
-def _clean_word_label(mark):
+def _clean_word_label(mark, report=None, **context):
+    '''Clean one AWD word mark into a Word label and report what it held.
+    Sentence punctuation is removed; capitals, clitics, CGN star codes
+    (d*a, tomorrow*v) and the unreliable-alignment prefix ! are kept.
+    '''
+    report = report or ImportReport()
     mark = mark.strip()
-    if mark == '_': return mark
+    if mark == SHARED_PLOSIVE_MARK:
+        report.record('word_shared_plosive')
+        return mark
     unreliable = mark.startswith('!')
     source = mark[1:] if unreliable else mark
-    label = clean.clean_dutch_cgn(source)
-    if not label: label = source
+    label, codes = clean.clean_dutch_cgn_word(source, keep_case=True,
+        keep_codes=True)
+    _report_word_label(report, source, label, codes, unreliable, context)
     return f'!{label}' if unreliable else label
+
+
+def _report_word_label(report, source, label, codes, unreliable, context):
+    '''Count the label categories that lexicon builders filter on.'''
+    if unreliable: report.record('word_unreliable')
+    if not label:
+        report.record('word_label_empty', word=source, **context)
+        return
+    if source.rstrip() != label: report.record('word_label_cleaned')
+    for code in codes: report.record(f'word_star_code_{code[1:]}')
+    if ' ' in label: report.record('word_multiple_tokens')
+    if clean.is_non_lexical(label): report.record('word_non_lexical')
+    if clean.is_partial(label): report.record('word_partial')
 
 
 def _milliseconds(seconds):
     return int(round(seconds * 1000))
+
+
+def wav_end_milliseconds(filename):
+    '''Return the last whole millisecond inside a WAV, from its frames.'''
+    with wave.open(str(filename)) as wav:
+        return wav.getnframes() * 1000 // wav.getframerate()
 
 
 def _interval_index_at_start(intervals, starts, timestamp):
@@ -329,7 +358,7 @@ def _phone_kwargs(audio, speaker, interval, store):
 
 
 def _phones_by_word(word_tier, segment_tier, audio, speaker, store,
-    report, context):
+    report, context, wav_end=None):
     intervals = word_tier.intervals
     starts = [interval.minTime for interval in intervals]
     output = {index: [] for index in range(len(intervals))}
@@ -352,10 +381,132 @@ def _phones_by_word(word_tier, segment_tier, audio, speaker, store,
             report.record('unknown_phone_symbol', symbol=mark, **context)
             continue
         kwargs = _phone_kwargs(audio, speaker, segment, store)
+        if wav_end is not None and kwargs['start'] >= wav_end:
+            report.record('phone_beyond_audio', mark=mark, **context)
+            continue
         phone = models.Phone(label=ipa, **kwargs)
+        _clip_to_wav_end(phone, wav_end, report, 'phone')
         output[owner].append(phone)
         report.record('phones_staged')
     return output
+
+
+def _clip_to_wav_end(segment, wav_end, report, level):
+    '''End a segment at the WAV end and mark its timing uncertain.'''
+    if wav_end is None or segment.end <= wav_end: return
+    segment.end = wav_end
+    segment.timing_uncertain = True
+    report.record(f'{level}_clipped_to_audio_end')
+
+
+def _crossing_phone(phones, word_end):
+    '''Return a word's last phone when it ends after the word, else None.'''
+    if not phones: return None
+    phone = phones[-1]
+    return phone if phone.end > word_end else None
+
+
+def _is_shared_boundary(left_fon, right_fon):
+    '''CGN marks a non-plosive shared by two words with = on both sides.'''
+    return left_fon.endswith('=') and right_fon.startswith('=')
+
+
+def _is_inserted_boundary(left_fon, right_fon):
+    '''CGN marks an inserted linking sound as -X on the left, X- right.'''
+    if '-' not in left_fon or '-' not in right_fon: return False
+    tail = left_fon.rsplit('-', 1)[1]
+    head = right_fon.split('-', 1)[0]
+    return bool(tail) and tail == head
+
+
+def _flag_boundary_phones(word_tier, fon_tier, phones_by_word, report,
+    context, wav_end=None):
+    '''Flag or clip each word's last phone that ends after the word.
+    A phone shared with the next word (FON =) gets shared_phone and an
+    inserted linking phone (FON -) gets inserted_phone; both keep their
+    times. Any other crossing phone is ended at the word end with
+    timing_uncertain. Returns the interval indices of words owning a
+    shared phone.
+    '''
+    shared = set()
+    words = word_tier.intervals
+    fons = [interval.mark.strip() for interval in fon_tier.intervals]
+    for index, word in enumerate(words):
+        word_end = _milliseconds(word.maxTime)
+        if wav_end is not None: word_end = min(word_end, wav_end)
+        last = index + 1 == len(words)
+        right_fon = '' if last else fons[index + 1]
+        phone = _crossing_phone(phones_by_word[index], word_end)
+        if _is_shared_boundary(fons[index], right_fon):
+            if phone is None:
+                report.record('shared_marker_without_crossing_phone',
+                    word=word.mark, **context)
+                continue
+            phone.shared_phone = True
+            shared.add(index)
+            report.record('shared_phones')
+        elif phone is None: continue
+        elif _is_inserted_boundary(fons[index], right_fon):
+            phone.inserted_phone = True
+            report.record('inserted_phones')
+        elif phone.start < word_end:
+            phone.end = word_end
+            phone.timing_uncertain = True
+            report.record('phone_clipped_to_word_end', word=word.mark,
+                **context)
+        else:
+            report.record('phone_starts_at_word_end', word=word.mark,
+                **context)
+    return shared
+
+
+def _first_syllable(word):
+    syllables = word.syllables
+    if not syllables: return None
+    return min(syllables, key=lambda syllable: syllable.start)
+
+
+def _last_syllable(word):
+    syllables = word.syllables
+    if not syllables: return None
+    return max(syllables, key=lambda syllable: syllable.start)
+
+
+def _flag_missing_shared_phone(word, at_start):
+    '''Flag a word and its first or last syllable as lacking a phone.'''
+    word.missing_shared_phone = True
+    if at_start: syllable = _first_syllable(word)
+    else: syllable = _last_syllable(word)
+    if syllable is not None: syllable.missing_shared_phone = True
+
+
+def _flag_shared_phone_parents(index_to_word, shared):
+    '''Flag the owners of each shared phone and the word that lacks it.'''
+    for index in shared:
+        owner = index_to_word.get(index)
+        if owner is not None:
+            owner.shared_phone = True
+            _last_syllable(owner).shared_phone = True
+        receiver = index_to_word.get(index + 1)
+        if receiver is not None:
+            _flag_missing_shared_phone(receiver, at_start=True)
+
+
+def _flag_shared_plosive_neighbours(index_to_word, report):
+    '''Flag the words on both sides of a shared plosive (word mark _).
+    The plosive is a separate one-phone word in AWD, so the word before
+    it lacks its final plosive and the word after it its initial one.
+    '''
+    for index, word in index_to_word.items():
+        if word.label != SHARED_PLOSIVE_MARK: continue
+        left = index_to_word.get(index - 1)
+        if left is not None and left.label != SHARED_PLOSIVE_MARK:
+            _flag_missing_shared_phone(left, at_start=False)
+            report.record('words_missing_shared_plosive')
+        right = index_to_word.get(index + 1)
+        if right is not None and right.label != SHARED_PLOSIVE_MARK:
+            _flag_missing_shared_phone(right, at_start=True)
+            report.record('words_missing_shared_plosive')
 
 
 def _add_syllables(word, phones, report, context):
@@ -380,6 +531,8 @@ def _add_syllables(word, phones, report, context):
             store=word.store)
         syllable.add_parent(word)
         syllable.add_children(group)
+        last_phone = max(group, key=lambda phone: phone.end)
+        if last_phone.timing_uncertain: syllable.timing_uncertain = True
         if fallback:
             report.record('syllables_staged')
             continue
@@ -393,12 +546,15 @@ def _add_syllables(word, phones, report, context):
 
 
 def _speaker_phrase_trees(ort_tier, awd_tiers, audio, speaker, awd_path,
-    store, report):
+    store, report, wav_end=None):
     word_tier, fon_tier, segment_tier = awd_tiers
     context = {'recording': awd_path.stem, 'speaker': speaker.name}
     phones_by_word = _phones_by_word(word_tier, segment_tier, audio, speaker,
-        store, report, context)
+        store, report, context, wav_end)
+    shared = _flag_boundary_phones(word_tier, fon_tier, phones_by_word,
+        report, context, wav_end)
     phrase_words = {index: [] for index in range(len(ort_tier.intervals))}
+    index_to_word = {}
     word_fon_pairs = zip(word_tier.intervals, fon_tier.intervals)
     for index, (word_interval, fon_interval) in enumerate(word_fon_pairs):
         mark = word_interval.mark.strip()
@@ -410,7 +566,7 @@ def _speaker_phrase_trees(ort_tier, awd_tiers, audio, speaker, awd_path,
             report.record('unassigned_word', word=mark,
                 midpoint=midpoint, **context)
             continue
-        label = _clean_word_label(mark)
+        label = _clean_word_label(mark, report, **context)
         start = _milliseconds(word_interval.minTime)
         end = _milliseconds(word_interval.maxTime)
         word = models.Word(label=label, start=start, end=end,
@@ -419,9 +575,13 @@ def _speaker_phrase_trees(ort_tier, awd_tiers, audio, speaker, awd_path,
         transcription = fon_interval.mark.strip()
         word.ipa = map_cgn_transcription(transcription,
             report=report, word=mark, **context)
+        _clip_to_wav_end(word, wav_end, report, 'word')
         _add_syllables(word, phones_by_word[index], report, context)
         phrase_words[phrase_index].append(word)
+        index_to_word[index] = word
         report.record('words_staged')
+    _flag_shared_phone_parents(index_to_word, shared)
+    _flag_shared_plosive_neighbours(index_to_word, report)
 
     phrases = []
     for index, words in phrase_words.items():
@@ -439,6 +599,8 @@ def _speaker_phrase_trees(ort_tier, awd_tiers, audio, speaker, awd_path,
             audio_id=audio.identifier, speaker_id=speaker.identifier,
             store=store)
         phrase.filename = str(awd_path.resolve())
+        last_word = max(words, key=lambda word: word.end)
+        if last_word.timing_uncertain: phrase.timing_uncertain = True
         phrase.add_children(words)
         phrases.append(phrase)
         report.record('phrases_staged')
@@ -446,8 +608,10 @@ def _speaker_phrase_trees(ort_tier, awd_tiers, audio, speaker, awd_path,
 
 
 def textgrids_to_phrase_trees(ort_textgrid, awd_textgrid, audio, speakers,
-    awd_path, store, report=None):
-    '''Create staged Phrase trees from one paired ORT/AWD recording.'''
+    awd_path, store, report=None, wav_end=None):
+    '''Create staged Phrase trees from one paired ORT/AWD recording.
+    wav_end:  last millisecond inside the WAV; later ends are clipped to it
+    '''
     report = report or ImportReport()
     ort_tiers = ort_speaker_tiers(ort_textgrid)
     awd_tiers = awd_speaker_tiers(awd_textgrid)
@@ -466,7 +630,7 @@ def textgrids_to_phrase_trees(ort_textgrid, awd_textgrid, audio, speakers,
     path = Path(awd_path)
     for name, tiers in active_awd.items():
         speaker_phrases = _speaker_phrase_trees(ort_tiers[name], tiers,
-            audio, speakers[name], path, store, report)
+            audio, speakers[name], path, store, report, wav_end)
         phrases.extend(speaker_phrases)
     phrases.sort(key=lambda phrase: (phrase.start, phrase.speaker_id))
     items = []
@@ -710,9 +874,10 @@ def stage_cgn_recording(recording, audio, state):
         awd_tiers, state)
     new_audio = audio is None
     if new_audio: audio = _audio_from_path(recording.audio_path, state.store)
+    wav_end = wav_end_milliseconds(recording.audio_path)
     phrases = textgrids_to_phrase_trees(
         ort_textgrid, awd_textgrid, audio, id_to_speaker,
-        recording.awd_path, state.store, state.report)
+        recording.awd_path, state.store, state.report, wav_end)
     return _StagedCgnRecording(audio, new_audio, id_to_speaker,
         new_speakers, phrases)
 

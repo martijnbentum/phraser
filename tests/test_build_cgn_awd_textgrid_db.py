@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
+import wave
 
 from textgrid import IntervalTier, TextGrid
 
@@ -63,6 +64,14 @@ def make_pair(special=False):
     return ort, awd
 
 
+def write_wav(path, seconds=2.0, sample_rate=16000):
+    with wave.open(str(path), 'wb') as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(bytes(2 * int(seconds * sample_rate)))
+
+
 def write_test_corpus(root, stems):
     '''Write a small CGN-shaped source tree.'''
     ort_dir = root / 'ort'
@@ -76,7 +85,7 @@ def write_test_corpus(root, stems):
         ort, awd = make_pair()
         ort.write(str(ort_dir / f'{stem}.ort'))
         awd.write(str(awd_dir / f'{stem}.awd'))
-        (nested_audio / f'{stem}.wav').touch()
+        write_wav(nested_audio / f'{stem}.wav')
     speakers = root / 'speakers.txt'
     speakers.write_text(
         'ID\tsex\tbirthYear\tresRegion\n'
@@ -182,7 +191,7 @@ class TestPhraseTreeConstruction(unittest.TestCase):
     def test_handles_unreliable_shared_and_skipped_units(self):
         phrases, report = self.build(special=True)
         unreliable, shared, vowel = phrases[0].words
-        self.assertEqual(unreliable.label, '!ggg.')
+        self.assertEqual(unreliable.label, '!ggg')
         self.assertEqual(unreliable.phones, [])
         self.assertEqual(shared.label, '_')
         self.assertEqual([phone.label for phone in shared.phones], ['t'])
@@ -204,6 +213,148 @@ class TestPhraseTreeConstruction(unittest.TestCase):
         self.assertEqual([word.label for word in loaded[1].words], ['ta'])
         self.assertEqual([phone.label for phone in loaded[1].phones],
             ['t', 'aː'])
+
+
+def make_recording(words, fon, segments, maximum=2.0):
+    '''One-speaker ORT/AWD pair with a single anchor over all words.'''
+    ort = TextGrid(minTime=0, maxTime=maximum)
+    ort.append(make_tier('N00001', [(0.0, maximum, 'anchor')], maximum))
+    awd = TextGrid(minTime=0, maxTime=maximum)
+    awd.append(make_tier('N00001', words, maximum))
+    awd.append(make_tier('N00001_FON', fon, maximum))
+    awd.append(make_tier('N00001_SEG', segments, maximum))
+    return ort, awd
+
+
+class TestLabelsFlagsAndClipping(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.store = Store(path=Path(self.directory.name) / 'db')
+        self.audio = models.Audio(filename='/tmp/fn000001.wav',
+            duration=2000, n_channels=1, sample_rate=16000, dataset='cgn',
+            language='nld', dialect='nl-NL', store=self.store)
+        self.speaker = models.Speaker(name='N00001', dataset='cgn',
+            language='nld', dialect='nl-NL', store=self.store)
+
+    def tearDown(self):
+        self.store.close()
+        self.directory.cleanup()
+
+    def build(self, words, fon, segments, wav_end=None):
+        ort, awd = make_recording(words, fon, segments)
+        report = builder.ImportReport()
+        phrases = builder.textgrids_to_phrase_trees(ort, awd, self.audio,
+            {'N00001': self.speaker}, Path('/tmp/fn000001.awd'), self.store,
+            report, wav_end)
+        words = [word for phrase in phrases for word in phrase.words]
+        return words, report, phrases
+
+    def test_word_labels_are_cleaned_and_keep_codes_case_and_prefix(self):
+        report = builder.ImportReport()
+        clean_label = builder._clean_word_label
+        expected = {'aan.': 'aan', 'aan?': 'aan', 'uh...': 'uh',
+            "da's.": "da's", "'t": "'t", 'Amsterdam.': 'Amsterdam',
+            'Xxx.': 'xxx', 'd*a...': 'd*a', 'tomorrow*v': 'tomorrow*v',
+            'mond-': 'mond-', '!ggg.': '!ggg', '!ja ja.': '!ja ja',
+            '_': '_'}
+        for mark, label in expected.items():
+            self.assertEqual(clean_label(mark, report), label)
+        counts = report.counts
+        self.assertEqual(counts['word_star_code_a'], 1)
+        self.assertEqual(counts['word_star_code_v'], 1)
+        self.assertEqual(counts['word_non_lexical'], 3)
+        self.assertEqual(counts['word_partial'], 1)
+        self.assertEqual(counts['word_multiple_tokens'], 1)
+        self.assertEqual(counts['word_unreliable'], 2)
+        self.assertEqual(counts['word_shared_plosive'], 1)
+        self.assertEqual(counts['word_label_empty'], 0)
+
+    def test_shared_phone_flags_owner_and_receiving_word(self):
+        words, report, _ = self.build(
+            [(0.1, 0.4, 'is'), (0.4, 0.9, 'zes')],
+            [(0.1, 0.4, 'Is='), (0.4, 0.9, '=sEs')],
+            [(0.1, 0.25, 'I'), (0.25, 0.5, 's'), (0.5, 0.7, 'E'),
+            (0.7, 0.9, 's')])
+        owner, receiver = words
+        shared = owner.phones[-1]
+        self.assertTrue(shared.shared_phone)
+        self.assertEqual((shared.start, shared.end), (250, 500))
+        self.assertFalse(shared.timing_uncertain)
+        self.assertTrue(owner.shared_phone)
+        self.assertTrue(owner.syllables[0].shared_phone)
+        self.assertTrue(receiver.missing_shared_phone)
+        self.assertTrue(receiver.syllables[0].missing_shared_phone)
+        self.assertFalse(receiver.shared_phone)
+        self.assertEqual([p.label for p in receiver.phones], ['ɛ', 's'])
+        self.assertEqual(report.counts['shared_phones'], 1)
+
+    def test_inserted_linking_phone_is_flagged_and_keeps_its_times(self):
+        words, report, _ = self.build(
+            [(0.1, 0.4, 'die.'), (0.4, 0.9, 'om')],
+            [(0.1, 0.4, 'di-j'), (0.4, 0.9, 'j-Om')],
+            [(0.1, 0.2, 'd'), (0.2, 0.35, 'i'), (0.35, 0.45, 'j'),
+            (0.45, 0.7, 'O'), (0.7, 0.9, 'm')])
+        linking = words[0].phones[-1]
+        self.assertEqual(linking.label, 'j')
+        self.assertTrue(linking.inserted_phone)
+        self.assertEqual(linking.end, 450)
+        self.assertFalse(linking.shared_phone)
+        self.assertFalse(words[1].missing_shared_phone)
+        self.assertEqual(words[0].label, 'die')
+        self.assertEqual(report.counts['inserted_phones'], 1)
+
+    def test_other_crossing_phone_ends_at_the_word_end(self):
+        words, report, _ = self.build(
+            [(0.1, 0.6, 'pak')], [(0.1, 0.6, 'pAk')],
+            [(0.1, 0.2, 'p'), (0.2, 0.5, 'A'), (0.5, 1.5, 'k')])
+        word = words[0]
+        last = word.phones[-1]
+        self.assertEqual(last.end, 600)
+        self.assertTrue(last.timing_uncertain)
+        self.assertEqual(word.syllables[0].end, 600)
+        self.assertTrue(word.syllables[0].timing_uncertain)
+        self.assertFalse(word.timing_uncertain)
+        self.assertEqual(report.counts['phone_clipped_to_word_end'], 1)
+
+    def test_ends_beyond_the_wav_are_clipped_and_later_phones_dropped(self):
+        words, report, phrases = self.build(
+            [(0.1, 0.6, 'pak'), (0.6, 0.9, 'ta')],
+            [(0.1, 0.6, 'pAk'), (0.6, 0.9, 'ta')],
+            [(0.1, 0.2, 'p'), (0.2, 0.5, 'A'), (0.5, 0.6, 'k'),
+            (0.6, 0.72, 't'), (0.72, 0.9, 'a')], wav_end=700)
+        first, last = words
+        self.assertFalse(first.timing_uncertain)
+        self.assertEqual(last.end, 700)
+        self.assertTrue(last.timing_uncertain)
+        self.assertEqual([p.label for p in last.phones], ['t'])
+        self.assertEqual(last.phones[0].end, 700)
+        self.assertTrue(last.phones[0].timing_uncertain)
+        self.assertTrue(last.syllables[0].timing_uncertain)
+        self.assertEqual(phrases[0].end, 700)
+        self.assertTrue(phrases[0].timing_uncertain)
+        self.assertEqual(report.counts['phone_beyond_audio'], 1)
+        self.assertEqual(report.counts['word_clipped_to_audio_end'], 1)
+
+    def test_shared_plosive_flags_both_neighbouring_words(self):
+        words, report, _ = self.build(
+            [(0.1, 0.4, 'ligt'), (0.4, 0.5, '_'), (0.5, 0.8, 'dan')],
+            [(0.1, 0.4, 'lIxd'), (0.4, 0.5, '_'), (0.5, 0.8, 'dAn')],
+            [(0.1, 0.2, 'l'), (0.2, 0.3, 'I'), (0.3, 0.4, 'x'),
+            (0.4, 0.5, 'd'), (0.5, 0.65, 'A'), (0.65, 0.8, 'n')])
+        left, plosive, right = words
+        self.assertEqual(plosive.label, '_')
+        self.assertEqual([p.label for p in plosive.phones], ['d'])
+        self.assertFalse(plosive.missing_shared_phone)
+        self.assertTrue(left.missing_shared_phone)
+        self.assertTrue(left.syllables[-1].missing_shared_phone)
+        self.assertTrue(right.missing_shared_phone)
+        self.assertTrue(right.syllables[0].missing_shared_phone)
+        self.assertEqual(report.counts['words_missing_shared_plosive'], 2)
+
+    def test_wav_end_is_the_last_whole_millisecond(self):
+        path = Path(self.directory.name) / 'short.wav'
+        write_wav(path, seconds=0.50007)
+        self.assertEqual(builder.wav_end_milliseconds(path), 500)
 
 
 class TestDatabaseBuild(unittest.TestCase):
