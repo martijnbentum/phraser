@@ -11,7 +11,7 @@ from pathlib import Path
 
 from dutch_text_clean import clean
 from phone_mapper import language
-from syllabifier import resyllabify_phones
+from syllabifier import group_phones
 from progressbar import progressbar
 from textgrid import TextGrid
 
@@ -509,7 +509,7 @@ def _add_syllables(word, phones, report, context):
     if not phones: return
     fallback = False
     try:
-        groups = resyllabify_phones(phones, 'nl')
+        groups = group_phones(phones, 'nl')
     except ValueError as error:
         groups = [phones]
         fallback = True

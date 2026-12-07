@@ -271,7 +271,7 @@ def _analyse(syllables, language):
 def _group_phones(language_code, phones, what):
     '''The syllabifier's phone groups. Its ValueError is re-raised with
     `what` (e.g. "word 'st' (0-200 ms)") added as context.'''
-    try: return syllabifier.resyllabify_phones(phones, language_code)
+    try: return syllabifier.group_phones(phones, language_code)
     except ValueError as error:
         raise ValueError(f'cannot syllabify {what}: {error}') from error
 

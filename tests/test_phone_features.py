@@ -118,12 +118,12 @@ class TestPhoneTypes(unittest.TestCase):
     def test_cgn_to_ipa_values_known_to_the_syllabifier(self):
         for label in set(cgn_to_ipa.values()):
             if PHONE_TYPES[label] != 'vowel': continue
-            groups = syllabifier.resyllabify_phones([label], 'nl')
+            groups = syllabifier.group_phones([label], 'nl')
             self.assertEqual(groups, [[label]], label)
         consonants = [l for l in set(cgn_to_ipa.values())
             if PHONE_TYPES[l] == 'consonant']
         for label in consonants:
-            groups = syllabifier.resyllabify_phones([label, 'ɑ'], 'nl')
+            groups = syllabifier.group_phones([label, 'ɑ'], 'nl')
             self.assertEqual(sum(len(g) for g in groups), 2, label)
 
 

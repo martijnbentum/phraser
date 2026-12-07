@@ -20,7 +20,7 @@ kept: <reason>          an invalid syllable the syllabifier cannot regroup
 from collections import Counter
 from types import SimpleNamespace
 
-from syllabifier import resyllabify_phones
+from syllabifier import group_phones
 from textgrid import Interval
 
 from phraser.phonology.syllabify import analyse_syllable
@@ -77,7 +77,7 @@ def _regroup(phones):
     syllabifier cannot (no vowel, unknown phone).'''
     wrapped = [SimpleNamespace(label=p.mark, interval=p) for p in phones]
     return [[w.interval for w in group]
-        for group in resyllabify_phones(wrapped, 'nl')]
+        for group in group_phones(wrapped, 'nl')]
 
 
 def _contiguous(indices):
