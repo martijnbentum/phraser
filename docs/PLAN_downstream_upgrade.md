@@ -160,6 +160,9 @@ echoframe follows phraser `main` (unpinned). The pid check on
 
 ### 2. fiemrok (`repo/`)
 
+Detailed plan: `fiemrok/repo/docs/PLAN_phraser_upgrade.md` (supersedes
+the notes below where they differ: `lv_stores.py` is removed).
+
 - `stores.py`: globals and `_attach_*` go; functions
   `cgn_store()`/`stimuli_store()` return `Store(path)`; echoframe stores
   register phraser sources by `source_id, path`.
