@@ -35,6 +35,7 @@ import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from types import SimpleNamespace
 
 from phraser import Store
 from phraser.textgrids import textgrid_to_segments
@@ -335,6 +336,24 @@ class TestMetadataCarryOver(unittest.TestCase):
         new = sorted(self.word.syllables, key=lambda s: s.start)
         # syllable i is the same object with new boundaries: metadata kept
         self.assertEqual([s.stress_code for s in new], [10, 11])
+
+
+def _syllable(*labels):
+    return SimpleNamespace(phones=[SimpleNamespace(label=x) for x in labels])
+
+
+class TestAnalyse(unittest.TestCase):
+    def test_legal_syllable_is_ok(self):
+        self.assertTrue(syllabify.analyse_syllable(_syllable('p', 'ɑ')).ok)
+
+    def test_unknown_phone_is_uncheckable(self):
+        result = syllabify.analyse_syllable(_syllable('ɑ', 'XYZ'))
+        self.assertTrue(result.uncheckable)
+        self.assertTrue(result.reason.startswith('could not analyse:'))
+
+    def test_word_without_syllables_is_uncheckable(self):
+        word = SimpleNamespace(syllables=[])
+        self.assertTrue(syllabify.analyse_word(word).uncheckable)
 
 
 if __name__ == '__main__':

@@ -20,8 +20,10 @@ kept: <reason>          an invalid syllable the syllabifier cannot regroup
 from collections import Counter
 from types import SimpleNamespace
 
-from syllabifier import analyse_syllable, resyllabify_phones
+from syllabifier import resyllabify_phones
 from textgrid import Interval
+
+from phraser.phonology.syllabify import analyse_syllable
 
 
 MAS_PAUSE = '<p:>'
@@ -67,7 +69,7 @@ def _inside(interval, word):
 def _is_valid(syllable, phones):
     labels = [p.mark for p in phones if _inside(p, syllable)]
     phone_objects = [SimpleNamespace(label=label) for label in labels]
-    return analyse_syllable(SimpleNamespace(phones=phone_objects), 'nl').ok
+    return analyse_syllable(SimpleNamespace(phones=phone_objects)).ok
 
 
 def _regroup(phones):

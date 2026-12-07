@@ -23,6 +23,7 @@ derive_*   leave the donor untouched and build an alternative segmentation
            copies live in memory only and cannot be saved; with store=target
            they are saved to that store, which must not be the donor store.
 
+analyse_word(word), analyse_syllable(syllable)     check only: a Result
 repair_word_syllables(word)                        in place: syllables
 apply_new_syllable_boundaries(word, phone_groups)  in place, any grouping
 derive_syllables_for_word(word)                    new: syllables
@@ -83,6 +84,26 @@ class RepairOutcome:
         return c is not None and s is not None and len(c) != len(s)
 
 
+def analyse_syllable(syllable, language='dutch'):
+    '''Check one syllable against the syllabifier. Returns a
+    syllabifier.Result; unreadable input (unknown phone) gives an
+    uncheckable Result instead of raising.
+    syllable:  object with .phones (phones with .label)
+    language:  phraser language; only 'dutch' is implemented
+    '''
+    return _analyse([syllable], language)
+
+
+def analyse_word(word, language='dutch'):
+    '''Check a word's stored syllable boundaries against the syllabifier.
+    Returns a syllabifier.Result; unreadable input (no syllables, unknown
+    phone) gives an uncheckable Result instead of raising.
+    word:      object with .syllables
+    language:  phraser language; only 'dutch' is implemented
+    '''
+    return _analyse(word.syllables, language)
+
+
 def repair_word_syllables(word, language='dutch'):
     '''Reassign a word's phones to its syllables by the Maximal Onset
     Principle, if needed. Returns a RepairOutcome with the analysis and
@@ -95,7 +116,7 @@ def repair_word_syllables(word, language='dutch'):
     invariant). A count change is reported via outcome.count_mismatch and left
     unapplied rather than raising.
     '''
-    result = syllabifier.analyse_word(word, _language_code(language))
+    result = analyse_word(word, language)
     applied = False
     if not result.ok and result.suggested_groups is not None \
             and len(word.syllables) == len(result.suggested_groups):
@@ -235,6 +256,16 @@ def _language_code(language):
     '''Return the syllabifier language code for a phraser language.'''
     if language in DUTCH: return 'nl'
     raise NotImplementedError(f'no syllabifier for language {language!r}')
+
+
+def _analyse(syllables, language):
+    '''check_syllabification, with bad input as an uncheckable Result.'''
+    code = _language_code(language)
+    try: return syllabifier.check_syllabification(syllables, code)
+    except (ValueError, TypeError) as error:
+        method = syllabifier.default_method(code)
+        error = f'could not analyse: {error}'
+        return syllabifier.Result(error=error, method=method)
 
 
 def _group_phones(language_code, phones, what):
