@@ -18,7 +18,6 @@ import soundfile
 from textgrid import TextGrid
 
 from phraser import Store, models
-from phraser import audio as audio_helper
 from phraser import locations, utils
 from phraser.overlap import set_overlap_codes
 from phraser.phonology import syllable_structure
@@ -688,13 +687,14 @@ def _speaker_from_metadata(name, metadata, store, report):
 
 def _audio_from_path(filename, store):
     filename = normalize_audio_filename(filename)
-    info = audio_helper.audio_info(filename)
+    info = soundfile.info(str(filename))
     parent = Path(filename).parent.name.lower()
     if parent == 'nl': dialect = 'nl-NL'
     elif parent == 'vl': dialect = 'nl-BE'
     else: dialect = 'unknown'
-    return models.Audio(filename=filename, duration=info['duration'],
-        n_channels=info['n_channels'], sample_rate=info['sample_rate'],
+    return models.Audio(filename=filename,
+        duration=wav_end_milliseconds(filename), n_channels=info.channels,
+        sample_rate=info.samplerate,
         dataset='cgn', language='nld', dialect=dialect, store=store)
 
 

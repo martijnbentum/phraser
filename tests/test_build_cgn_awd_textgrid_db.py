@@ -364,6 +364,15 @@ class TestLabelsFlagsAndClipping(unittest.TestCase):
         soundfile.write(str(path), [0.0] * 4000, 8000, subtype='ALAW')
         self.assertEqual(builder.wav_end_milliseconds(path), 500)
 
+    def test_audio_duration_is_the_wav_end(self):
+        path = Path(self.directory.name) / 'nl' / 'fn000001.wav'
+        path.parent.mkdir()
+        write_wav(path, seconds=0.50007)
+        audio = builder._audio_from_path(path, store=None)
+        self.assertEqual(audio.duration, 501)
+        self.assertEqual((audio.n_channels, audio.sample_rate), (1, 16000))
+        self.assertEqual(audio.dialect, 'nl-NL')
+
 
 class TestDatabaseBuild(unittest.TestCase):
     def test_uses_cgn_source_directory_defaults(self):
@@ -496,13 +505,10 @@ class TestDatabaseBuild(unittest.TestCase):
             paths = write_test_corpus(root, ['fn000001'])
             audio_dir, awd_dir, ort_dir, speakers = paths
             database = root / 'database'
-            audio_info = dict(duration=2000, n_channels=1, sample_rate=16000)
             output = io.StringIO()
-            patcher = mock.patch.object(builder.audio_helper, 'audio_info',
-                return_value=audio_info)
             redirect = contextlib.redirect_stdout(output)
             recording_progress = mock.patch.object(builder, 'progressbar')
-            with patcher, redirect, recording_progress as recording_bar:
+            with redirect, recording_progress as recording_bar:
                 first = builder.build_cgn_awd_database(audio_dir,
                     database, awd_dir=awd_dir, ort_dir=ort_dir,
                     speaker_file=speakers, report_file=None,
@@ -539,12 +545,9 @@ class TestDatabaseBuild(unittest.TestCase):
             paths = write_test_corpus(root, stems)
             audio_dir, awd_dir, ort_dir, speakers = paths
             database = root / 'database'
-            audio_info = dict(duration=2000, n_channels=1, sample_rate=16000)
             output = io.StringIO()
-            patcher = mock.patch.object(builder.audio_helper, 'audio_info',
-                return_value=audio_info)
             redirect = contextlib.redirect_stdout(output)
-            with patcher, redirect:
+            with redirect:
                 builder.build_cgn_awd_database(audio_dir, database,
                     awd_dir=awd_dir, ort_dir=ort_dir,
                     speaker_file=speakers, report_file=None,
@@ -600,7 +603,6 @@ class TestDatabaseBuild(unittest.TestCase):
             audio_dir, awd_dir, ort_dir, speakers = paths
             database = root / 'database'
             report_file = root / 'report.json'
-            audio_info = dict(duration=2000, n_channels=1, sample_rate=16000)
             original_load = builder.load_textgrid
             failed = []
 
@@ -611,12 +613,10 @@ class TestDatabaseBuild(unittest.TestCase):
                 return original_load(filename)
 
             output = io.StringIO()
-            patch_info = mock.patch.object(builder.audio_helper, 'audio_info',
-                return_value=audio_info)
             patch_load = mock.patch.object(builder, 'load_textgrid',
                 side_effect=load_with_error)
             redirect = contextlib.redirect_stdout(output)
-            with patch_info, patch_load, redirect:
+            with patch_load, redirect:
                 with self.assertRaisesRegex(
                     RuntimeError, 'recording imports failed'):
                     builder.build_cgn_awd_database(
@@ -652,15 +652,12 @@ class TestDatabaseBuild(unittest.TestCase):
             audio_dir, awd_dir, ort_dir, speakers = paths
             database = root / 'database'
             report_file = root / 'report.json'
-            audio_info = dict(duration=2000, n_channels=1, sample_rate=16000)
             output = io.StringIO()
-            patch_info = mock.patch.object(builder.audio_helper, 'audio_info',
-                return_value=audio_info)
             write_error = OSError('write failed')
             patch_save = mock.patch.object(
                 Store, 'save_phrase_trees', side_effect=write_error)
             redirect = contextlib.redirect_stdout(output)
-            with patch_info, patch_save as save_recording, redirect:
+            with patch_save as save_recording, redirect:
                 with self.assertRaisesRegex(OSError, 'write failed'):
                     builder.build_cgn_awd_database(
                         audio_dir, database, awd_dir=awd_dir,
