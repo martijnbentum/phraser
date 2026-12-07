@@ -7,17 +7,16 @@ from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
 import json
-import math
 from pathlib import Path
 
 from dutch_text_clean import clean
 from phone_mapper import language
 from syllabifier import resyllabify_phones
 from progressbar import progressbar
-import soundfile
 from textgrid import TextGrid
 
 from phraser import Store, models
+from phraser import audio as audio_helper
 from phraser import locations, utils
 from phraser.overlap import set_overlap_codes
 from phraser.phonology import syllable_structure
@@ -326,12 +325,6 @@ def _report_word_label(report, source, label, codes, unreliable, context):
 
 def _milliseconds(seconds):
     return int(round(seconds * 1000))
-
-
-def wav_end_milliseconds(filename):
-    '''Return the WAV end from its frame count, rounded up to a whole ms.'''
-    info = soundfile.info(str(filename))
-    return math.ceil(info.frames * 1000 / info.samplerate)
 
 
 def _interval_index_at_start(intervals, starts, timestamp):
@@ -687,14 +680,13 @@ def _speaker_from_metadata(name, metadata, store, report):
 
 def _audio_from_path(filename, store):
     filename = normalize_audio_filename(filename)
-    info = soundfile.info(str(filename))
+    info = audio_helper.audio_info(filename)
     parent = Path(filename).parent.name.lower()
     if parent == 'nl': dialect = 'nl-NL'
     elif parent == 'vl': dialect = 'nl-BE'
     else: dialect = 'unknown'
-    return models.Audio(filename=filename,
-        duration=wav_end_milliseconds(filename), n_channels=info.channels,
-        sample_rate=info.samplerate,
+    return models.Audio(filename=filename, duration=info['duration'],
+        n_channels=info['n_channels'], sample_rate=info['sample_rate'],
         dataset='cgn', language='nld', dialect=dialect, store=store)
 
 
@@ -878,7 +870,7 @@ def stage_cgn_recording(recording, audio, state):
         awd_tiers, state)
     new_audio = audio is None
     if new_audio: audio = _audio_from_path(recording.audio_path, state.store)
-    wav_end = wav_end_milliseconds(recording.audio_path)
+    wav_end = audio.duration
     phrases = textgrids_to_phrase_trees(
         ort_textgrid, awd_textgrid, audio, id_to_speaker,
         recording.awd_path, state.store, state.report, wav_end)

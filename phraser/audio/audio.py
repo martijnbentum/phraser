@@ -1,11 +1,9 @@
 '''Audio loading, sample selection, and file metadata helpers.'''
 
-import subprocess
+import math
 
 import librosa
 import soundfile
-
-from .. import utils
 
 
 def time_to_samples(time, sr):
@@ -52,27 +50,12 @@ def load_audio_samples(file_path, start_sample=None, stop_sample=None):
 
 
 def audio_info(filename):
-    return soxinfo_to_dict(soxi_info(filename))
-
-
-def soxi_info(filename):
-    output = subprocess.run(
-        ['sox', '--i', filename], stdout=subprocess.PIPE)
-    return output.stdout.decode('utf-8')
-
-
-def clock_to_duration_in_seconds(value):
-    hours, minutes, seconds = value.split(':')
-    return float(hours) * 3600 + float(minutes) * 60 + float(seconds)
-
-
-def soxinfo_to_dict(soxinfo):
-    lines = soxinfo.split('\n')
-    info = {}
-    info['filename'] = lines[1].split(': ')[-1].strip("'")
-    info['n_channels'] = int(lines[2].split(': ')[-1])
-    info['sample_rate'] = int(lines[3].split(': ')[-1])
-    clock = lines[5].split(': ')[-1].split(' =')[0]
-    duration_seconds = clock_to_duration_in_seconds(clock)
-    info['duration'] = utils.seconds_to_miliseconds(duration_seconds)
-    return info
+    '''Return filename, n_channels, sample_rate and duration (ms) of a file.
+    The duration is the frame count over the sample rate, rounded up to a
+    whole millisecond, so it covers the last sample.
+    '''
+    filename = str(filename)
+    info = soundfile.info(filename)
+    duration = math.ceil(info.frames * 1000 / info.samplerate)
+    return dict(filename=filename, n_channels=info.channels,
+        sample_rate=info.samplerate, duration=duration)
