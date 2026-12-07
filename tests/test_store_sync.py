@@ -44,6 +44,15 @@ class TestStoreSync(unittest.TestCase):
         env.sync.assert_called_once_with(True)
         env.close.assert_called_once_with()
 
+    def test_clear_cache_keeps_the_store_open(self):
+        store = quiet(Store, self.path)
+        self.addCleanup(store.close)
+        audio = store.create(Audio, filename='a.wav', duration=10, save=True)
+        store.clear_cache()
+        self.assertTrue(store.is_open())
+        self.assertIsNone(store.get_cached(audio.key))
+        self.assertEqual(store.load(audio.key).filename, 'a.wav')
+
 
 if __name__ == '__main__':
     unittest.main()

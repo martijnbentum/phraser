@@ -947,8 +947,7 @@ def save_cgn_recording(recording, staged, state):
     if staged.new_audio: state.filename_to_audio[filename] = staged.audio
     kind = 'recordings_saved' if staged.new_audio else 'recordings_repaired'
     state.report.record(kind, recording=recording.stem)
-    state.store.close()
-    state.store.open()
+    state.store.clear_cache()
 
 
 def process_cgn_recording(recording, state):

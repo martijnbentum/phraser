@@ -537,6 +537,13 @@ class Store:
         _OPEN_STORES[self._path_key] = self
         self.closed = False
 
+    def clear_cache(self):
+        '''Drop all cached objects and keep the store open, so a bulk build
+        does not keep the whole corpus in memory.
+        '''
+        self._cache.clear()
+        self._classes_loaded = {}
+
     def close(self):
         '''Close the underlying LMDB environment and clear the cache, for
         every user of this store. After closing, the store can no longer
@@ -544,8 +551,7 @@ class Store:
         Afterwards the registry no longer keeps it alive.
         '''
         self.DB.close()
-        self._cache.clear()
-        self._classes_loaded = {}
+        self.clear_cache()
         self.closed = True
         if _OPEN_STORES.get(self._path_key) is self:
             del _OPEN_STORES[self._path_key]
