@@ -57,13 +57,15 @@ class Store:
     before relying on store-level query roots.
     """
 
-    def __new__(cls, path=locations.cgn_lmdb, prepare_queries=True):
+    def __new__(cls, path=locations.cgn_lmdb, prepare_queries=True,
+        sync=True):
         '''Return the open store for path; a new instance otherwise.'''
         store = _OPEN_STORES.get(_path_key(path))
         if store is not None: return store
         return super().__new__(cls)
 
-    def __init__(self, path=locations.cgn_lmdb, prepare_queries=True):
+    def __init__(self, path=locations.cgn_lmdb, prepare_queries=True,
+        sync=True):
         '''Open the store for path, or reuse it when this process has it
         open (see __new__); never reloads an open store.
         path:              LMDB directory
@@ -71,13 +73,17 @@ class Store:
                            returning (also on a reused store), so the first
                            query does not wait for it; False loads them on
                            first query use and never undoes preparation
+        sync:              False: commits skip the disk flush and close()
+                           flushes once; for bulk builds into a new store,
+                           which a machine crash mid-build can corrupt;
+                           ignored on a reused store
         '''
         if self._is_registered():
             if prepare_queries: self.prepare_queries()
             return
         t = time.time()
         self._path_key = _path_key(path)
-        self.DB = lmdb_helper.DB(path = self._path_key)
+        self.DB = lmdb_helper.DB(path=self._path_key, sync=sync)
         _OPEN_STORES[self._path_key] = self
         self.closed = False
         self._cache = {}      # key:bytes → object

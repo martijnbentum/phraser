@@ -107,6 +107,9 @@ def build_cgn_awd_database(audio_dir=cgn_audio_dir, db_path=cgn_db_path,
                     if True, require identical Audio, AWD, and ORT stems
     report_file:    JSON output path; use None to disable
     show_progress:  show recording and per-recording LMDB batch progress
+    Commits skip the disk flush (Store sync=False); the store is flushed
+    when the build closes it. A machine crash mid-build means a rebuild,
+    not a resume.
     '''
     report = ImportReport()
     if db_path is None: db_path = cgn_db_path
@@ -118,7 +121,7 @@ def build_cgn_awd_database(audio_dir=cgn_audio_dir, db_path=cgn_db_path,
     recordings = collect_cgn_audio_and_transcription_files(
         audio_dir, ort_dir, awd_dir, strict=strict_pairs, report=report)
     speaker_metadata = load_speaker_metadata(speaker_file, report)
-    store = Store(path=target, prepare_queries=False)
+    store = Store(path=target, prepare_queries=False, sync=False)
     state = make_cgn_import_state(
         store, report, speaker_metadata, recordings, resume=resume)
     iterable = progressbar(recordings) if show_progress else recordings

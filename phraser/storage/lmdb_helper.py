@@ -12,23 +12,25 @@ default_db_name = 'main'
 
 class DB:
     def __init__(self, path=locations.cgn_lmdb, map_size=1024**4,
-        db_names = ['main', 'speaker_audio', 'label_segment']):
+        db_names = ['main', 'speaker_audio', 'label_segment'], sync=True):
         self.path = path
         self.map_size = map_size
+        self.sync = sync
         self.db_names = db_names
         self.max_dbs = len(db_names)
         self.open()
 
     def open(self):
         self.close()
-        env, db = open_lmdb(self.path, self.map_size, self.db_names, 
-            self.max_dbs)
+        env, db = open_lmdb(self.path, self.map_size, self.db_names,
+            self.max_dbs, sync=self.sync)
         self.env = env
         self.db = db
 
     def close(self):
         env = getattr(self, 'env', None)
         if env is None: return
+        if not self.sync: env.sync(True)
         env.close()
         self.env = None
         self.db = {}
@@ -402,20 +404,21 @@ class DB:
         
 
 
-def open_lmdb(path=locations.cgn_lmdb, map_size=1024**4, 
-    db_names = ['main', 'speaker_audio'], max_dbs = 2):
-     
+def open_lmdb(path=locations.cgn_lmdb, map_size=1024**4,
+    db_names = ['main', 'speaker_audio'], max_dbs = 2, sync=True):
     '''
     env : lmdb.Environment or None
     path : str
     map_size : int
+    sync : bool, False skips the disk flush at each commit (bulk builds)
 
     lmdb.Environment    The LMDB environment ready for use.
     '''
 
     path = Path(path)
     path.mkdir(parents=True, exist_ok=True)
-    env = lmdb.open(str(path), map_size = map_size, max_dbs = max_dbs)
+    env = lmdb.open(str(path), map_size=map_size, max_dbs=max_dbs,
+        sync=sync)
 
     db = {}
     with env.begin(write = True) as txn:
