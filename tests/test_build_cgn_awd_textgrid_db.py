@@ -335,21 +335,96 @@ class TestLabelsFlagsAndClipping(unittest.TestCase):
         self.assertEqual(report.counts['phone_beyond_audio'], 1)
         self.assertEqual(report.counts['word_clipped_to_audio_end'], 1)
 
-    def test_shared_plosive_flags_both_neighbouring_words(self):
-        words, report, _ = self.build(
+    def test_shared_plosive_folds_into_the_word_before_it(self):
+        words, report, phrases = self.build(
             [(0.1, 0.4, 'ligt'), (0.4, 0.5, '_'), (0.5, 0.8, 'dan')],
+            [(0.1, 0.4, 'lIxd'), (0.4, 0.5, '_'), (0.5, 0.8, 'dAn')],
+            [(0.1, 0.2, 'l'), (0.2, 0.3, 'I'), (0.3, 0.4, 'x'),
+            (0.4, 0.5, 'd'), (0.5, 0.65, 'A'), (0.65, 0.8, 'n')])
+        owner, receiver = words
+        self.assertEqual([p.label for p in owner.phones], ['l', 'ɪ', 'x', 'd'])
+        self.assertEqual((owner.start, owner.end), (100, 500))
+        plosive = owner.phones[-1]
+        self.assertEqual((plosive.start, plosive.end), (400, 500))
+        self.assertTrue(plosive.shared_phone)
+        self.assertTrue(owner.shared_phone)
+        self.assertTrue(owner.syllables[-1].shared_phone)
+        self.assertEqual(owner.syllables[-1].end, 500)
+        self.assertFalse(owner.missing_shared_phone)
+        self.assertTrue(receiver.missing_shared_phone)
+        self.assertTrue(receiver.syllables[0].missing_shared_phone)
+        self.assertEqual(owner.ipa, 'lɪxd')
+        self.assertEqual((phrases[0].start, phrases[0].end), (100, 800))
+        self.assertEqual(report.counts['shared_plosive_folded'], 1)
+        self.assertEqual(report.counts['word_shared_plosive'], 0)
+
+    def test_folded_plosive_keeps_its_times_after_an_empty_stretch(self):
+        words, _, _ = self.build(
+            [(0.1, 0.5, 'rond'), (0.5, 0.55, '_'), (0.55, 0.7, 'de')],
+            [(0.1, 0.5, 'rOnd'), (0.5, 0.55, '_'), (0.55, 0.7, 'd@')],
+            [(0.1, 0.2, 'r'), (0.2, 0.3, 'O'), (0.3, 0.38, 'n'),
+            (0.38, 0.5, ''), (0.5, 0.55, 'd'), (0.55, 0.7, '@')])
+        owner = words[0]
+        self.assertEqual(owner.end, 550)
+        times = [(p.start, p.end) for p in owner.phones]
+        self.assertEqual(times[-2:], [(300, 380), (500, 550)])
+
+    def test_plosive_folds_into_a_word_without_phones(self):
+        words, _, _ = self.build(
+            [(0.1, 0.3, "'t"), (0.3, 0.4, '_'), (0.4, 0.7, 'dan')],
+            [(0.1, 0.3, '@t'), (0.3, 0.4, '_'), (0.4, 0.7, 'dAn')],
+            [(0.1, 0.3, ''), (0.3, 0.4, 't'), (0.4, 0.55, 'A'),
+            (0.55, 0.7, 'n')])
+        clitic = words[0]
+        self.assertEqual([p.label for p in clitic.phones], ['t'])
+        self.assertEqual(len(clitic.syllables), 1)
+        self.assertTrue(clitic.shared_phone)
+
+    def test_consecutive_shared_plosives_fold_into_their_own_words(self):
+        words, report, _ = self.build(
+            [(0.1, 0.3, 'deed'), (0.3, 0.35, '_'), (0.35, 0.5, 'dat'),
+            (0.5, 0.55, '_'), (0.55, 0.8, 'deze')],
+            [(0.1, 0.3, 'ded'), (0.3, 0.35, '_'), (0.35, 0.5, 'dAt'),
+            (0.5, 0.55, '_'), (0.55, 0.8, 'dez@')],
+            [(0.1, 0.15, 'd'), (0.15, 0.3, 'e'), (0.3, 0.35, 'd'),
+            (0.35, 0.5, 'A'), (0.5, 0.55, 'd'), (0.55, 0.65, 'e'),
+            (0.65, 0.7, 'z'), (0.7, 0.8, '@')])
+        self.assertEqual([w.label for w in words], ['deed', 'dat', 'deze'])
+        deed, dat, deze = words
+        self.assertEqual([p.label for p in dat.phones], ['ɑ', 'd'])
+        self.assertTrue(dat.shared_phone and dat.missing_shared_phone)
+        self.assertTrue(deze.missing_shared_phone)
+        self.assertEqual(report.counts['shared_plosive_folded'], 2)
+
+    def test_shared_plosive_after_an_unreliable_word_is_kept(self):
+        words, report, _ = self.build(
+            [(0.1, 0.4, '!ligt'), (0.4, 0.5, '_'), (0.5, 0.8, 'dan')],
             [(0.1, 0.4, 'lIxd'), (0.4, 0.5, '_'), (0.5, 0.8, 'dAn')],
             [(0.1, 0.2, 'l'), (0.2, 0.3, 'I'), (0.3, 0.4, 'x'),
             (0.4, 0.5, 'd'), (0.5, 0.65, 'A'), (0.65, 0.8, 'n')])
         left, plosive, right = words
         self.assertEqual(plosive.label, '_')
         self.assertEqual([p.label for p in plosive.phones], ['d'])
-        self.assertFalse(plosive.missing_shared_phone)
         self.assertTrue(left.missing_shared_phone)
-        self.assertTrue(left.syllables[-1].missing_shared_phone)
         self.assertTrue(right.missing_shared_phone)
         self.assertTrue(right.syllables[0].missing_shared_phone)
+        self.assertEqual(report.counts['shared_plosive_kept_left_unreliable'],
+            1)
         self.assertEqual(report.counts['words_missing_shared_plosive'], 2)
+
+    def test_shared_plosive_without_usable_phone_or_left_word_is_kept(self):
+        words, report, _ = self.build(
+            [(0.1, 0.2, '_'), (0.2, 0.5, 'dan'), (0.5, 0.6, '_'),
+            (0.6, 0.9, 'de')],
+            [(0.1, 0.2, '_'), (0.2, 0.5, 'dAn'), (0.5, 0.6, '_'),
+            (0.6, 0.9, 'd@')],
+            [(0.1, 0.2, 'd'), (0.2, 0.35, 'A'), (0.35, 0.5, 'n'),
+            (0.5, 0.6, '!d'), (0.6, 0.9, '@')])
+        self.assertEqual([w.label for w in words], ['_', 'dan', '_', 'de'])
+        self.assertEqual(report.counts['shared_plosive_kept_no_left_word'],
+            1)
+        kept = report.counts['shared_plosive_kept_no_usable_phone']
+        self.assertEqual(kept, 1)
 
     def test_audio_duration_is_the_wav_end(self):
         path = Path(self.directory.name) / 'nl' / 'fn000001.wav'

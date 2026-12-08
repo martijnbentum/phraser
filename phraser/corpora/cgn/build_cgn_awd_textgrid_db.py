@@ -505,6 +505,77 @@ def _flag_shared_plosive_neighbours(index_to_word, report):
             report.record('words_missing_shared_plosive')
 
 
+def _phrase_indices(word_tier, ort_tier):
+    '''Map each word-tier interval with a mark to its phrase (ORT
+    interval) index by midpoint; None when it lies in no phrase.'''
+    output = {}
+    for index, interval in enumerate(word_tier.intervals):
+        if not interval.mark.strip(): continue
+        midpoint = (interval.minTime + interval.maxTime) / 2
+        output[index] = _phrase_index_at_midpoint(ort_tier.intervals, midpoint)
+    return output
+
+
+def _shared_plosive_keep_reason(index, words, phones_by_word, phrase_of):
+    '''Why a shared plosive (word mark _) cannot be folded; None if it can.'''
+    phrase = phrase_of.get(index)
+    if phrase is None: return 'no_phrase'
+    phones = phones_by_word[index]
+    if len(phones) != 1: return 'no_usable_phone' if not phones else 'phones'
+    interval = words[index]
+    phone = phones[0]
+    if phone.start < _milliseconds(interval.minTime): return 'phone_outside'
+    if phone.end > _milliseconds(interval.maxTime): return 'phone_outside'
+    if index == 0: return 'no_left_word'
+    left = words[index - 1].mark.strip()
+    if not left: return 'no_left_word'
+    if left == SHARED_PLOSIVE_MARK: return 'left_shared_plosive'
+    if left.startswith('!'): return 'left_unreliable'
+    if phrase_of.get(index - 1) != phrase: return 'left_other_phrase'
+    return None
+
+
+def fold_shared_plosives(word_tier, phones_by_word, phrase_of, report,
+    context):
+    '''Give each shared plosive (word mark _) to the word before it.
+    Folds when the _ lies in a phrase, has exactly one usable phone inside
+    its interval, and the interval before it is a reliable word in the same
+    phrase. The phone moves to the end of that word's phones, keeps its SEG
+    times and gets shared_phone. Other _ intervals stay _ Words.
+    Returns {plosive_index: owner_index}.
+    '''
+    words = word_tier.intervals
+    folded = {}
+    for index, interval in enumerate(words):
+        if interval.mark.strip() != SHARED_PLOSIVE_MARK: continue
+        reason = _shared_plosive_keep_reason(index, words, phones_by_word,
+            phrase_of)
+        if reason is not None:
+            report.record(f'shared_plosive_kept_{reason}',
+                time=interval.minTime, **context)
+            continue
+        phone = phones_by_word[index].pop()
+        phone.shared_phone = True
+        phones_by_word[index - 1].append(phone)
+        folded[index] = index - 1
+        report.record('shared_plosive_folded')
+    return folded
+
+
+def _flag_folded_plosives(index_to_word, folded):
+    '''Flag the owner of each folded plosive and its last syllable (which
+    holds the plosive, the owner's last phone), and the word after the
+    plosive, which lacks it.'''
+    for index, owner_index in folded.items():
+        owner = index_to_word.get(owner_index)
+        if owner is not None:
+            owner.shared_phone = True
+            _last_syllable(owner).shared_phone = True
+        receiver = index_to_word.get(index + 1)
+        if receiver is not None and receiver.label != SHARED_PLOSIVE_MARK:
+            _flag_missing_shared_phone(receiver, at_start=True)
+
+
 def _add_syllables(word, phones, report, context):
     if not phones: return
     fallback = False
@@ -549,22 +620,26 @@ def _speaker_phrase_trees(ort_tier, awd_tiers, audio, speaker, awd_path,
         store, report, context, wav_end)
     shared = _flag_boundary_phones(word_tier, fon_tier, phones_by_word,
         report, context, wav_end)
+    phrase_of = _phrase_indices(word_tier, ort_tier)
+    folded = fold_shared_plosives(word_tier, phones_by_word, phrase_of,
+        report, context)
+    owners = set(folded.values())
     phrase_words = {index: [] for index in range(len(ort_tier.intervals))}
     index_to_word = {}
     word_fon_pairs = zip(word_tier.intervals, fon_tier.intervals)
     for index, (word_interval, fon_interval) in enumerate(word_fon_pairs):
         mark = word_interval.mark.strip()
-        if not mark: continue
-        midpoint = (word_interval.minTime + word_interval.maxTime) / 2
-        intervals = ort_tier.intervals
-        phrase_index = _phrase_index_at_midpoint(intervals, midpoint)
+        if not mark or index in folded: continue
+        phrase_index = phrase_of[index]
         if phrase_index is None:
+            midpoint = (word_interval.minTime + word_interval.maxTime) / 2
             report.record('unassigned_word', word=mark,
                 midpoint=midpoint, **context)
             continue
         label = _clean_word_label(mark, report, **context)
         start = _milliseconds(word_interval.minTime)
         end = _milliseconds(word_interval.maxTime)
+        if index in owners: end = phones_by_word[index][-1].end
         word = models.Word(label=label, start=start, end=end,
             audio_id=audio.identifier, speaker_id=speaker.identifier,
             store=store)
@@ -577,6 +652,7 @@ def _speaker_phrase_trees(ort_tier, awd_tiers, audio, speaker, awd_path,
         index_to_word[index] = word
         report.record('words_staged')
     _flag_shared_phone_parents(index_to_word, shared)
+    _flag_folded_plosives(index_to_word, folded)
     _flag_shared_plosive_neighbours(index_to_word, report)
 
     phrases = []
