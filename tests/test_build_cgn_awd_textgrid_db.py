@@ -435,6 +435,25 @@ class TestLabelsFlagsAndClipping(unittest.TestCase):
         self.assertEqual((audio.n_channels, audio.sample_rate), (1, 16000))
         self.assertEqual(audio.dialect, 'nl-NL')
 
+    def test_listed_audio_info_is_used_without_reading_the_wav(self):
+        path = Path(self.directory.name) / 'vl' / 'fv000001.wav'
+        filename = builder.normalize_audio_filename(path)
+        info = dict(filename=filename, n_channels=1, sample_rate=8000,
+            duration=1234)
+        audio = builder._audio_from_path(path, None, {filename: info})
+        self.assertEqual(audio.duration, 1234)
+        self.assertEqual(audio.sample_rate, 8000)
+        self.assertEqual(audio.dialect, 'nl-BE')
+
+    def test_load_audio_infos_reads_every_audio(self):
+        self.audio.filename = '/tmp/fn000001.wav'
+        self.store.save(self.audio)
+        self.store.refresh_query_roots()
+        infos = builder.load_audio_infos(self.store)
+        expected = dict(filename='/tmp/fn000001.wav', n_channels=1,
+            sample_rate=16000, duration=2000)
+        self.assertEqual(infos, {'/tmp/fn000001.wav': expected})
+
 
 class TestDatabaseBuild(unittest.TestCase):
     def test_uses_cgn_source_directory_defaults(self):
@@ -597,6 +616,28 @@ class TestDatabaseBuild(unittest.TestCase):
                 exists = store.DB.key_exists(
                     missing_key, db_name='label_segment')
                 self.assertTrue(exists)
+            finally:
+                store.close()
+
+    def test_build_uses_audio_infos_instead_of_reading_wavs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = write_test_corpus(root, ['fn000001'])
+            audio_dir, awd_dir, ort_dir, speakers = paths
+            filename = builder.normalize_audio_filename(
+                audio_dir / 'nl' / 'fn000001.wav')
+            info = dict(filename=filename, n_channels=1, sample_rate=16000,
+                duration=1900)
+            read_wav = mock.patch.object(builder.audio_helper, 'audio_info')
+            with read_wav as audio_info:
+                builder.build_cgn_awd_database(audio_dir, root / 'database',
+                    awd_dir=awd_dir, ort_dir=ort_dir, speaker_file=speakers,
+                    report_file=None, show_progress=False,
+                    audio_infos={filename: info})
+            audio_info.assert_not_called()
+            store = Store(path=root / 'database')
+            try:
+                self.assertEqual(store.audios.get_one().duration, 1900)
             finally:
                 store.close()
 

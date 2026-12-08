@@ -78,6 +78,7 @@ class CgnImportState:
     id_to_speaker: dict
     filename_to_audio: dict
     audit_stems: set
+    audio_infos: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -92,7 +93,7 @@ class _StagedCgnRecording:
 def build_cgn_awd_database(audio_dir=cgn_audio_dir, db_path=cgn_db_path,
     awd_dir=cgn_awd_dir, ort_dir=cgn_ort_dir,
     speaker_file=cgn_speaker_file, resume=False, strict_pairs=False,
-    report_file=cgn_report_file, show_progress=True):
+    report_file=cgn_report_file, show_progress=True, audio_infos=None):
     '''Build the original-alignment CGN database one recording at a time.
     audio_dir:      root searched recursively for WAV files
     db_path:        target LMDB directory
@@ -105,6 +106,8 @@ def build_cgn_awd_database(audio_dir=cgn_audio_dir, db_path=cgn_db_path,
                     if True, require identical Audio, AWD, and ORT stems
     report_file:    JSON output path; use None to disable
     show_progress:  show recording and per-recording LMDB batch progress
+    audio_infos:    optional filename -> audio_info dict (see
+                    load_audio_infos); listed WAVs are not read
     Commits skip the disk flush (Store sync=False); the store is flushed
     when the build closes it. A machine crash mid-build means a rebuild,
     not a resume.
@@ -122,6 +125,7 @@ def build_cgn_awd_database(audio_dir=cgn_audio_dir, db_path=cgn_db_path,
     store = Store(path=target, prepare_queries=False, sync=False)
     state = make_cgn_import_state(
         store, report, speaker_metadata, recordings, resume=resume)
+    state.audio_infos = audio_infos or {}
     iterable = progressbar(recordings) if show_progress else recordings
     try:
         for recording in iterable: process_cgn_recording(recording, state)
@@ -754,9 +758,22 @@ def _speaker_from_metadata(name, metadata, store, report):
     return speaker
 
 
-def _audio_from_path(filename, store):
+def load_audio_infos(store):
+    '''Return filename -> audio_info dict for every Audio in a store.'''
+    output = {}
+    for audio in store.audios.all():
+        output[audio.filename] = dict(filename=audio.filename,
+            n_channels=audio.n_channels, sample_rate=audio.sample_rate,
+            duration=audio.duration)
+    return output
+
+
+def _audio_from_path(filename, store, audio_infos=None):
+    '''Create an Audio; its info comes from audio_infos when listed, else
+    from the WAV header.'''
     filename = normalize_audio_filename(filename)
-    info = audio_helper.audio_info(filename)
+    info = (audio_infos or {}).get(filename)
+    if info is None: info = audio_helper.audio_info(filename)
     parent = Path(filename).parent.name.lower()
     if parent == 'nl': dialect = 'nl-NL'
     elif parent == 'vl': dialect = 'nl-BE'
@@ -945,7 +962,9 @@ def stage_cgn_recording(recording, audio, state):
     id_to_speaker, new_speakers = get_or_stage_recording_speakers(
         awd_tiers, state)
     new_audio = audio is None
-    if new_audio: audio = _audio_from_path(recording.audio_path, state.store)
+    if new_audio:
+        audio = _audio_from_path(recording.audio_path, state.store,
+            state.audio_infos)
     wav_end = audio.duration
     phrases = textgrids_to_phrase_trees(
         ort_textgrid, awd_textgrid, audio, id_to_speaker,
