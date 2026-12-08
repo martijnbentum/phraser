@@ -135,6 +135,17 @@ class DB:
                 written = txn.put(k, v, db=db, overwrite=overwrite)
                 if not written: raise KeyError(message)
 
+    def insert_many(self, keys, values, label_keys):
+        '''Write new main rows and their label-index entries in one
+        transaction; raise KeyError, writing nothing, if a main key exists.'''
+        main, label = self.db['main'], self.db['label_segment']
+        with self.env.begin(write=True) as txn:
+            for key, value in zip(keys, values):
+                if not txn.put(key, value, db=main, overwrite=False):
+                    raise KeyError(f'key already exists in main: {key.hex()}')
+            for key in label_keys:
+                txn.put(key, b'', db=label)
+
     def replace_many(self, delete_keys, delete_label_keys, keys, values,
             label_keys):
         '''Replace rows atomically: delete old main rows and their

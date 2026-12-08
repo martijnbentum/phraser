@@ -333,7 +333,7 @@ class TestTextGridStoreBoundStaging(unittest.TestCase):
 
     def test_append_loader_with_stored_audio_does_not_resave_audio(self):
         audio = make_audio(self.store)
-        saved_audio_count = self.store.save_key_counter[audio.key]
+        saved_audio_count = self.store.save_counter['Audio']
 
         def make_items(textgrid_filename, audio=None, speaker=None,
             save_to_db=False, store=None, **kwargs):
@@ -352,8 +352,7 @@ class TestTextGridStoreBoundStaging(unittest.TestCase):
             )
 
         self.assertNotIn(audio, db_objects)
-        self.assertEqual(self.store.save_key_counter[audio.key],
-            saved_audio_count)
+        self.assertEqual(self.store.save_counter['Audio'], saved_audio_count)
         for item in db_objects:
             self.assertTrue(self.store.DB.key_exists(item.key))
 

@@ -18,20 +18,25 @@ For Dutch, dutch_syllables then replaces invalid MAUS syllables with
 syllabifier's grouping; the load report counts the outcomes.
 
 estimate_store_size(iso) loads a small selection into a temporary store and
-extrapolates bytes and time per clip to the whole language.
+extrapolates bytes per clip (raw and compacted) and time per clip to the
+whole language; the numbers are provisional until a production-sized pilot.
+
+Build order (docs/NOTE_bulk_store_build.md): load -> rerun failures ->
+repairs -> duration assessment -> audit -> compact(store) -> install.
 '''
 import shutil
 import tempfile
 import time
 from collections import Counter
 from functools import cache
+from pathlib import Path
 
 from phone_mapper import language
 from phone_mapper.maus import maus_sampa_to_ipa
 
 from phraser import locations
 from phraser import models
-from phraser import Store
+from phraser import Store, copy_store
 from phraser.storage import key_helper
 from phraser.textgrids import textgrid_to_segments
 
@@ -39,8 +44,9 @@ from . import dutch_syllables
 from . import prepare_common_voice_import as prepare_module
 
 DATASET = prepare_module.DATASET
-# One LMDB commit per chunk; a commit rewrites pages across the whole index,
-# so larger chunks load a big store much faster (2.7x for 10000 vs 2000 on a
+# Three LMDB commits per chunk (audios, speaker-audio links, segments with
+# their label index); a commit rewrites pages across the whole index, so
+# larger chunks load a big store much faster (2.7x for 10000 vs 2000 on a
 # 60k-clip store).
 DEFAULT_CHUNK_SIZE = 10000
 # MAS pause label: the builder skips syllables with this mark, so it stays.
@@ -172,6 +178,7 @@ def load_chunk(clips, audio_infos, speakers, audios, iso, store,
     store.save_many(new_audios)
     if links: store.DB.write_many_speaker_audio_links(links)
     store.save_many(items)
+    store.clear_cache()
     n_loaded = len(clips) - n_skipped - len(errors)
     return n_loaded, n_skipped, errors
 
@@ -222,32 +229,53 @@ def store_bytes(store):
 
 def estimate_store_size(iso, n_clips=500, max_per_speaker=None, base=None):
     '''Load n_clips (round-robin over speakers) into a temporary store and
-    extrapolate size and load time to the full selection.'''
+    extrapolate size and load time to the full selection.
+    Bytes per clip are measured raw (as loaded) and after a compacting
+    copy (the installed size). The projections are provisional: the sample
+    is one partial chunk, round-robin favours speakers, and duration flags
+    and repairs come later; calibrate with a production-sized pilot.'''
     full = prepare_module.prepare(iso, max_per_speaker=max_per_speaker,
         base=base)
     n_total = len(full['clips'])
     sample = prepare_module.prepare(iso, max_clips=n_clips,
         max_per_speaker=max_per_speaker, base=base)
     tmp = tempfile.mkdtemp(prefix=f'cv_{iso}_estimate_')
+    tmp = Path(tmp)
     store = None
     try:
-        store = Store(path=tmp, prepare_queries=False)
+        store = Store(path=tmp / 'raw', prepare_queries=False)
         empty = store_bytes(store)
         report = load_prepared(sample, iso, store)
         n = report['n_loaded']
         if n == 0: raise ValueError('no clips loaded in the sample')
-        bytes_per_clip = (store_bytes(store) - empty) / n
+        raw_bytes = (store_bytes(store) - empty) / n
+        compacted = copy_store(store, tmp / 'compacted', compact=True)
+        compacted.close()
+        size = (tmp / 'compacted' / 'data.mdb').stat().st_size
+        compacted_bytes = (size - empty) / n
         seconds_per_clip = report['seconds'] / n
     finally:
         if store is not None: store.close()
         shutil.rmtree(tmp, ignore_errors=True)
     estimate = {'iso': iso, 'n_sample': n, 'n_total': n_total,
-        'bytes_per_clip': bytes_per_clip,
-        'estimated_gb': bytes_per_clip * n_total / 1e9,
+        'n_sample_speakers': len(sample['speakers']),
+        'n_total_speakers': len(full['speakers']),
+        'raw_bytes_per_clip': raw_bytes,
+        'compacted_bytes_per_clip': compacted_bytes,
+        'projected_raw_gb': raw_bytes * n_total / 1e9,
+        'projected_compacted_gb': compacted_bytes * n_total / 1e9,
         'seconds_per_clip': seconds_per_clip,
-        'estimated_hours': seconds_per_clip * n_total / 3600}
-    print(f"{iso}: {bytes_per_clip / 1e3:.1f} kB/clip -> "
-        f"{estimate['estimated_gb']:.1f} GB for {n_total} clips; "
-        f"{seconds_per_clip * 1e3:.0f} ms/clip -> "
-        f"{estimate['estimated_hours']:.1f} h")
+        'projected_hours': seconds_per_clip * n_total / 3600}
+    _print_estimate(estimate)
     return estimate
+
+
+def _print_estimate(e):
+    print(f"{e['iso']}: sample {e['n_sample']} clips, "
+        f"{e['n_sample_speakers']} speakers; target {e['n_total']} clips, "
+        f"{e['n_total_speakers']} speakers")
+    print(f"  {e['raw_bytes_per_clip'] / 1e3:.1f} kB/clip raw, "
+        f"{e['compacted_bytes_per_clip'] / 1e3:.1f} kB/clip compacted")
+    print(f"  provisional: {e['projected_raw_gb']:.1f} GB raw, "
+        f"{e['projected_compacted_gb']:.1f} GB compacted, "
+        f"{e['projected_hours']:.1f} h load")

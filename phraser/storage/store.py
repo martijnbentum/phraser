@@ -104,7 +104,6 @@ class Store:
         self.CLASS_MAP = {}
         self.save_counter = {}
         self.load_counter = {}
-        self.save_key_counter = {}
         self.verbose = False  # print extra loading information
         self._classes_loaded = {}
         self._register_default_classes()
@@ -229,43 +228,26 @@ class Store:
         fail_gracefully : if True, print a message and skip saving if object
                           exists in database
         '''
-        self._ensure_open()
-        self._validate_for_save(obj)
-        self._bind(obj)
-        key = key_helper.instance_to_key(obj)
-        value = struct_value.pack_instance(obj)
-        fail_message = f"Object with key {key} already exists. "
-        fail_message += "Skipping save."
-        try:
-            if overwrite: self._overwrite_rows([obj], [key], [value])
-            else: self.DB.write(key = key, value = value)
-        except KeyError as e:
-            if fail_gracefully:
-                print(fail_message)
-                return
-            else: raise e
-        self._finalize_batch([obj], [key])
-        if not overwrite: self._handle_label_links([obj])
+        self.save_many([obj], overwrite, fail_gracefully)
 
     def save_many(self, objs, overwrite = False, fail_gracefully = False):
+        '''Save objects; new rows and their label-index entries are
+        written in one transaction, so a stopped load leaves both or
+        neither. An existing key raises KeyError (nothing written) unless
+        overwrite, or fail_gracefully (print and skip the batch).'''
         self._ensure_open()
-        start = time.time()
         objs = list(objs)
         if not objs: return
         keys, values = self._prepare_batch(objs)
+        label_keys = items_to_label_index_keys(objs)
         try:
             if overwrite: self._overwrite_rows(objs, keys, values)
-            else: self.DB.write_many(keys, values)
+            else: self.DB.insert_many(keys, values, label_keys)
         except KeyError as e:
-
-            print('failed', time.time() - start)
-            if fail_gracefully:
-                print(e)
-                return
-            else: raise e
-
+            if not fail_gracefully: raise
+            print(e)
+            return
         self._finalize_batch(objs, keys)
-        if not overwrite: self._handle_label_links(objs)
 
     def _overwrite_rows(self, objs, keys, values, delete_keys=()):
         '''Write rows over whatever is stored under their keys, in one
@@ -310,11 +292,8 @@ class Store:
         for obj, key in zip(objs, keys):
             stamp_persisted_identity(obj, key)
         self._cache.update(zip(keys, objs))
-        for obj, key in zip(objs, keys):
+        for obj in objs:
             self.save_counter[obj.object_type] += 1
-            if key not in self.save_key_counter:
-                self.save_key_counter[key] = 1
-            else: self.save_key_counter[key] += 1
 
     def save_phrase_trees(self, phrases, overwrite = False):
         '''Persist staged phrase trees (each phrase and its descendants).
@@ -371,13 +350,6 @@ class Store:
         for key in old_keys:
             if key not in written: self._cache.pop(key, None)
         self._finalize_batch(segments, keys)
-
-    def _handle_label_links(self, objs):
-        '''after saving objects, write label index links for all objects with
-        label_index_key attributes (e.g., Phrase, Word)'''
-        label_index_keys = items_to_label_index_keys(objs)
-        if label_index_keys:
-            self.DB.write_many_label_index_links(label_index_keys)
 
     def get_cached(self, key):
         '''Return the already-loaded object for key, or None.

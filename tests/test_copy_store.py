@@ -1,14 +1,28 @@
 import importlib
 from pathlib import Path
+import random
 from stat import S_IMODE
 import tempfile
 import unittest
 from unittest.mock import patch
 
+import lmdb
+
 from phraser import Audio, ClosedStoreError, Phrase, Speaker, Store
 from phraser import compact, copy_store, make_markers
 
 copy_module = importlib.import_module('phraser.store_copy')
+
+
+def label_leaf_pages(path):
+    '''Leaf pages of the label_segment database of a closed store.'''
+    env = lmdb.open(str(path), readonly=True, lock=False, max_dbs=3)
+    try:
+        with env.begin() as txn:
+            db = env.open_db(b'label_segment', txn=txn, create=False)
+            return txn.stat(db)['leaf_pages']
+    finally:
+        env.close()
 
 
 class CopyStoreTests(unittest.TestCase):
@@ -36,6 +50,26 @@ class CopyStoreTests(unittest.TestCase):
             with store.DB.env.begin(db=store.DB.db[name]) as txn:
                 result[name] = list(txn.cursor())
         return result
+
+    def test_compact_copy_fills_pages_in_several_batches(self):
+        rng = random.Random(0)
+        keys = [rng.randbytes(39) for _ in range(20_000)]
+        db = self.source.DB.db['label_segment']
+        for start in range(0, len(keys), 100):
+            with self.source.DB.env.begin(write=True) as txn:
+                for key in keys[start:start + 100]:
+                    txn.put(key, b'', db=db)
+        native = self.root / 'native'
+        native.mkdir()
+        self.source.DB.env.copy(str(native), compact=True)
+        with patch.object(copy_module, 'WRITE_BATCH', 3_000):
+            goal = copy_store(self.source, self.destination)
+        self.addCleanup(goal.close)
+        self.assertEqual(self.database_bytes(goal),
+            self.database_bytes(self.source))
+        goal.close()
+        self.assertLess(label_leaf_pages(self.destination),
+            label_leaf_pages(native))
 
     def test_whole_copy_preserves_all_databases(self):
         expected = self.database_bytes(self.source)

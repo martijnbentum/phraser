@@ -295,6 +295,15 @@ and BAS `maus_<language>_phoneme_map.txt` files.
    The Dutch load waits for the phone_mapper maus.nld alignment
    (w -> ʋ, i u y -> iː uː yː, ui -> œy; phone_mapper
    NOTES/notation_alignment_plan.md).
+   Build order per language (docs/NOTE_bulk_store_build.md): load ->
+   rerun failures -> repairs -> duration assessment -> audit ->
+   `compact(store)` -> install. The loader keeps `sync=True` (three
+   commits per 10,000-clip chunk; a rerun after any crash resumes) and
+   clears the object cache per chunk. `estimate_store_size` reports raw
+   and compacted bytes per clip; its projections are provisional.
+   Dutch pilot measurements: staging vs commit time early and late in the
+   load, peak memory through compaction, reopen and the first query,
+   size before and after compaction, compaction time.
 7. Remaining languages.
 
 ## Open points

@@ -3,6 +3,7 @@ import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 from pathlib import Path
 
 from textgrid import IntervalTier, TextGrid
@@ -169,6 +170,52 @@ class TestLoad(unittest.TestCase):
         self.assertEqual(report['n_loaded'], 1)
         self.assertEqual(len(list(self.store.audios.all())), 1)
         self.assertEqual(len(list(self.store.phrases.all())), 1)
+
+    def reopen(self):
+        with redirect_stdout(io.StringIO()):
+            self.store.close()
+            self.store = Store(path=self.folder / 'lmdb')
+
+    def test_resume_after_stop_before_segment_commit(self):
+        '''Audio and links are committed, the segments are not: the rerun
+        loads the clip and its words are found through the label index.'''
+        data = prepared(self.folder, 'nld', [('c1', NLD)])
+        save_many = self.store.save_many
+        def stop_at_segments(objs, *args, **kwargs):
+            objs = list(objs)
+            if any(o.object_type == 'Phrase' for o in objs):
+                raise RuntimeError('stopped')
+            return save_many(objs, *args, **kwargs)
+        with mock.patch.object(self.store, 'save_many', stop_at_segments):
+            with self.assertRaises(RuntimeError): self.load(data, 'nld')
+        self.reopen()
+        self.assertEqual(len(list(self.store.audios.all())), 1)
+        report = self.load(data, 'nld')
+        self.assertEqual((report['n_loaded'], report['n_skipped']), (1, 0))
+        self.assertEqual(len(self.store.label_to_instances('dat', 'Word')), 1)
+
+    def test_resume_after_stop_right_after_segment_commit(self):
+        '''The segments and their label index are committed together: the
+        rerun skips the clip and its words are found through the index.'''
+        data = prepared(self.folder, 'nld', [('c1', NLD)])
+        stop = mock.patch.object(self.store, 'clear_cache',
+            side_effect=RuntimeError('stopped'))
+        with stop, self.assertRaises(RuntimeError): self.load(data, 'nld')
+        self.reopen()
+        report = self.load(data, 'nld')
+        self.assertEqual((report['n_loaded'], report['n_skipped']), (0, 1))
+        self.assertEqual(len(self.store.label_to_instances('dat', 'Word')), 1)
+
+    def test_estimate_reports_raw_and_compacted_size(self):
+        data = prepared(self.folder, 'nld', [('c1', NLD), ('c2', NLD)])
+        with mock.patch.object(m.prepare_module, 'prepare',
+                return_value=data), redirect_stdout(io.StringIO()):
+            estimate = m.estimate_store_size('nld', n_clips=2)
+        self.assertEqual((estimate['n_sample'], estimate['n_total']), (2, 2))
+        self.assertEqual(estimate['n_sample_speakers'], 1)
+        self.assertGreater(estimate['compacted_bytes_per_clip'], 0)
+        self.assertLessEqual(estimate['compacted_bytes_per_clip'],
+            estimate['raw_bytes_per_clip'])
 
     def test_bad_clip_reported_and_not_saved(self):
         data = prepared(self.folder, 'nld', [('c1', NLD),

@@ -14,11 +14,15 @@ from .storage import key_helper, struct_value
 from .storage.store import Store
 
 
+WRITE_BATCH = 1_000_000
+
+
 def copy_store(source_store, destination, compact=True):
     '''Copy all databases, verify their bytes, and return an open Store.
     source_store: open source Store, left open and unchanged
     destination:  new destination directory
-    compact:      omit unused LMDB pages while copying
+    compact:      rewrite every database in key order, so pages are full;
+                  False makes a plain LMDB copy (page layout kept)
     '''
     source_store._ensure_open()
     path = Path(destination)
@@ -39,7 +43,7 @@ def copy_store(source_store, destination, compact=True):
 
 
 def compact(source_store, keep_backup=False):
-    '''Replace a store with a verified compact copy and reopen it.
+    '''Replace a store with a verified key-order copy and reopen it.
     source_store: open Store; caller must prevent other access during work
     keep_backup:  retain the original data.mdb after successful reopening
 
@@ -89,11 +93,48 @@ def _check_destination(source, destination):
 def _copy_verified(source, destination, compact):
     '''Copy a stable source and compare every named database byte for byte.'''
     transaction_id = source.DB.env.info()['last_txnid']
-    source.DB.env.copy(str(destination), compact=compact)
+    if compact: _write_in_key_order(source.DB.env, destination)
+    else: source.DB.env.copy(str(destination))
     print('Verifying copied database keys and values...', flush=True)
     _verify_copy(source, destination)
     _check_transaction(source, transaction_id)
     return transaction_id
+
+
+def _write_in_key_order(source, destination):
+    '''Copy every named database in key order with append puts, so each
+    page is filled before the next; flush once and close.'''
+    with source.begin() as txn:
+        names = [name for name, _ in txn.cursor()]
+    path, n_names = str(destination), len(names)
+    target = lmdb.open(path, map_size=1024**4, max_dbs=n_names, sync=False)
+    try:
+        for name in names:
+            _append_database(source, target, name)
+        target.sync(True)
+    finally:
+        target.close()
+
+
+def _append_database(source, target, name):
+    '''Append one named database in batches of WRITE_BATCH entries.'''
+    source_db = source.open_db(name, create=False)
+    target_db = target.open_db(name)
+    with source.begin(db=source_db) as read:
+        items = []
+        for item in read.cursor():
+            items.append(item)
+            if len(items) == WRITE_BATCH:
+                _append_items(target, target_db, items)
+                items = []
+        _append_items(target, target_db, items)
+
+
+def _append_items(target, db, items):
+    with target.begin(write=True, db=db) as txn:
+        _, added = txn.cursor().putmulti(items, append=True)
+    if added != len(items):
+        raise RuntimeError(f'appended {added:,} of {len(items):,} entries')
 
 
 def _check_transaction(source, transaction_id):

@@ -7,32 +7,42 @@ order that avoids both.
 
 ## Typical build
 
-1. **Import with `sync=False`.** The CGN AWD importer opens its new store
-   with `Store(path, prepare_queries=False, sync=False)`: commits skip the
-   disk flush and `close()` flushes once. It clears the object cache after
-   each recording (`Store.clear_cache()`) instead of closing the store,
-   because every close flushes. A machine crash mid-build can corrupt the
-   store: rebuild it, do not resume. A Python crash loses nothing.
-2. **Store-wide writes** (duration flags, repairs), before the audit.
-3. **Audit** the store.
-4. **Repack** into a new directory, as the last step that writes:
+1. **Import.**
+   - CGN AWD opens its new store with
+     `Store(path, prepare_queries=False, sync=False)`: commits skip the
+     disk flush and `close()` flushes once. It clears the object cache
+     after each recording (`Store.clear_cache()`) instead of closing the
+     store, because every close flushes. Committed work survives a Python
+     crash, so an interrupted import resumes; a machine crash can corrupt
+     the store: rebuild it, do not resume.
+   - Common Voice keeps `sync=True` and commits per chunk of 10,000 clips
+     (three commits per chunk), so flushes are already rare and a rerun
+     after any crash resumes: clips whose audio has a phrase are skipped.
+     It clears the object cache after each chunk.
+   - `save_many` writes new rows and their label-index entries in one
+     transaction, so an interrupted load never leaves rows without their
+     index entries.
+2. **Rerun** failed recordings or clips.
+3. **Repairs**, then **duration assessment**: the duration flags depend on
+   the labels and timings that repairs change. A repair after assessment
+   means reassessing the affected populations.
+4. **Audit** the store.
+5. **Compact**, as the last step that writes: `compact(store)` in place,
+   or `copy_store(store, destination, compact=True)` to a staging path,
+   then close it, move it into place and reopen. Both rewrite every
+   database in key order with append puts and compare every key and value
+   with the source.
+6. **Install** the compacted store.
 
-   ```
-   python -u scripts/repack_store.py SOURCE DESTINATION
-   ```
-
-   It copies every database in key order with `put(append=True)` and then
-   compares every key and value with the source (`_verify_copy`).
-5. **Install** the repacked store.
-
-## Why repack
+## Why compact in key order
 
 Importers insert keys in an order unrelated to key order, so LMDB splits
-pages and leaves them about half full. `env.copy(compact=True)`
-(`copy_store`, `compact`) only drops free pages; it copies the half-full
-pages as they are. Iterating a cursor yields keys in sorted order, and
-appending them fills each page before the next. Any later write that lands
-between existing keys splits pages again, so repack last.
+pages and leaves them about half full. LMDB's own `env.copy(compact=True)`
+only drops free pages; it copies the half-full pages as they are, so
+phraser's compaction does not use it. Iterating a cursor yields keys in
+sorted order, and appending them fills each page before the next. Any
+later write that lands between existing keys splits pages again, so
+compact last.
 
 CGN AWD store, 2026-12-07 (51.68M main entries, 51.66M label-index
 entries):
@@ -41,10 +51,10 @@ entries):
 | --- | ---: |
 | After import, duration flags and audit | 12.90 GB |
 | `env.copy(compact=True)` | 12.79 GB |
-| Repacked | 6.73 GB |
+| Rewritten in key order | 6.73 GB |
 
-The repack took 114 s to write and 194 s including verification, on
-fancypants `/scratch`.
+The key-order rewrite took 114 s to write and 194 s including
+verification, on fancypants `/scratch`.
 
 ## Why `sync=False`
 

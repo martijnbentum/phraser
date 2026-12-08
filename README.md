@@ -590,10 +590,13 @@ print(result['before'], result['after'], result['elapsed_seconds'])
 ```
 
 These operations also live in `phraser.store_copy`. Whole-store copying preserves
-all records, markers, speaker links, and label indexes using LMDB's native
-copy operation. It verifies keys and values in every named database before
-returning an open destination Store. The destination must not exist and must
-be outside the source directory. Set `compact=False` to retain unused pages.
+all records, markers, speaker links, and label indexes. It verifies keys and
+values in every named database before returning an open destination Store.
+The destination must not exist and must be outside the source directory.
+With `compact=True` (the default) every database is rewritten in key order,
+so each LMDB page is filled before the next; a store built by random inserts
+shrinks to about half (see `docs/NOTE_bulk_store_build.md`). Set
+`compact=False` for LMDB's native copy, which keeps the page layout.
 The source remains open. The destination is private while copying; after
 verification, its directory and data-file permission bits match the source.
 A failed or keyboard-interrupted copy removes its new destination before
@@ -605,7 +608,8 @@ caller-managed maintenance operation; it does not acquire an exclusive lock.
 Transaction checks detect intervening writes, but cannot prevent a write
 after the final check.
 
-Compaction creates a temporary sibling directory, verifies all database keys
+Compaction rewrites the store in key order (as `copy_store(...,
+compact=True)`) into a temporary sibling directory, verifies all database keys
 and values, and replaces only `data.mdb`, preserving other files in the store
 directory and preserving the original file's permission bits. It reopens the
 supplied Store and refreshes its query roots before deleting the original.
