@@ -566,16 +566,17 @@ followed. The destination works independently of the source annotation
 store; the audio files themselves stay at their original paths.
 
 Copying reports key checking, destination creation, a recording-level
-progress bar, query-root refresh, and final object/speaker counts and elapsed
-time. Each recording's annotations are read and written in bulk, with the
-destination object cache cleared between recordings.
+progress bar, and final object/speaker counts and elapsed time. Rows are
+copied as stored bytes, one commit per recording, without a disk flush per
+commit; speakers and the label index are written last, in key order, so the
+pages come out full. The store is flushed once and reopened before it is
+returned. On an error the destination directory is removed; after a machine
+crash mid-copy, remove it by hand and rerun.
 
 The destination directory must be new or empty. The function returns an open
 Store with refreshed query roots and normal label indexes. Source records
 and cached objects remain unchanged. Recording selection, such as corpus
-component or language filtering, belongs to the caller. Copying is performed
-one recording at a time; an interrupted or failed copy can leave a partial
-destination, which is not automatically overwritten on the next call.
+component or language filtering, belongs to the caller.
 
 ## Copy and compact whole stores
 

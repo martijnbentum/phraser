@@ -4,7 +4,7 @@ import unittest
 
 from phraser import Audio, Phone, Phrase, Speaker, Store, Syllable, Word
 from phraser import audit_store, copy_audio_materials, make_markers
-from phraser.storage import key_helper
+from phraser.storage import key_helper, struct_value
 
 
 class CopyMaterialsTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class CopyMaterialsTests(unittest.TestCase):
             save=True)
         self.destination = self.root / 'goal'
 
-    def make_phrase(self, audio, speaker, start):
+    def make_phrase(self, audio, speaker, start, second_phone='n'):
         identity = dict(audio_id=audio.identifier,
             speaker_id=speaker.identifier)
         phrase = Phrase('phrase', start, start + 200, **identity)
@@ -40,7 +40,7 @@ class CopyMaterialsTests(unittest.TestCase):
         syllable = Syllable('syllable', start, start + 200, **identity)
         phrase.add_child(word)
         word.add_child(syllable)
-        for offset, label in ((0, 'a'), (100, 'n')):
+        for offset, label in ((0, 'a'), (100, second_phone)):
             syllable.add_child(Phone(label, start + offset,
                 start + offset + 100, **identity))
         self.source.save_many(phrase.items)
@@ -163,6 +163,31 @@ class CopyMaterialsTests(unittest.TestCase):
         unrelated.write_text('unchanged')
         with self.assertRaises(FileExistsError): self.copy()
         self.assertEqual(unrelated.read_text(), 'unchanged')
+
+    def test_label_index_matches_copied_segment_rows(self):
+        self.make_phrase(self.audios[0], self.speaker, 400, second_phone='')
+        goal = self.copy()
+        expected = set()
+        for key in goal.all_keys():
+            if len(key) != key_helper.SEGMENT_LEN: continue
+            object_type = key_helper.key_to_object_type(key)
+            fields = struct_value.unpack_instance(object_type,
+                goal.DB.load(key))
+            expected.add(key_helper.label_to_label_index_key(
+                fields['label'], object_type, key))
+        self.assertIn('', {phone.label for phone in goal.phones.all()})
+        self.assertEqual(set(goal.DB.all_keys('label_segment')), expected)
+        self.assertEqual(len(goal.label_to_instances('', 'Phone')), 1)
+
+    def test_returned_store_flushes_each_commit(self):
+        goal = self.copy()
+        self.assertTrue(goal.DB.env.flags()['sync'])
+
+    def test_missing_speaker_row_removes_destination(self):
+        self.source.DB.delete(self.other.key)
+        with self.assertRaises(KeyError):
+            self.copy([self.audios[2].key])
+        self.assertFalse(self.destination.exists())
 
 
 if __name__ == '__main__':

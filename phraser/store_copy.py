@@ -10,8 +10,7 @@ from time import monotonic
 import lmdb
 from progressbar import progressbar
 
-from .storage import key_helper
-from .storage.object_loader import value_key_to_instance
+from .storage import key_helper, struct_value
 from .storage.store import Store
 
 
@@ -169,6 +168,11 @@ def copy_audio_materials(audio_keys, goal_store_root, source_store):
     speakers and all phrases, words, syllables, and phones; exclude markers.
     Copy existing speaker-audio links for the selected recordings only.
     Audio files are not copied. The caller closes the returned store.
+
+    Rows are copied as stored bytes, without a disk flush per commit; the
+    store is flushed once at the end. On an error the destination
+    directory is removed; after a machine crash mid-copy, remove it by
+    hand and rerun.
     '''
     source_store._ensure_open()
     root = Path(goal_store_root)
@@ -176,28 +180,24 @@ def copy_audio_materials(audio_keys, goal_store_root, source_store):
         raise ValueError('goal store must differ from source store')
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
         raise FileExistsError('goal store root must be new or empty')
-    keys = list(dict.fromkeys(audio_keys))
+    keys = sorted(set(audio_keys))
     started = monotonic()
     print(f'Checking {len(keys):,} source Audio keys...', flush=True)
     _check_audio_keys(keys, source_store)
     print(f'Creating destination store: {root}', flush=True)
-    goal = Store(path=root, prepare_queries=False)
-    copied_speakers = set()
+    goal = Store(path=root, prepare_queries=False, sync=False)
     try:
-        print('Copying recording hierarchies...', flush=True)
-        for key in progressbar(keys):
-            _copy_audio(key, source_store, goal, copied_speakers)
-            goal._cache.clear()
-        print('Refreshing destination query roots...', flush=True)
-        goal.refresh_query_roots()
-    except Exception:
+        n_rows, n_speakers = _copy_rows(keys, source_store, goal)
         goal.close()
+    except BaseException:
+        goal.close()
+        shutil.rmtree(root, ignore_errors=True)
         raise
     elapsed = monotonic() - started
-    n_objects = len(goal.save_key_counter)
-    print(f'Copied {len(keys):,} recordings; {n_objects:,} objects including '
-        f'{len(copied_speakers):,} speakers in {elapsed:.1f}s.', flush=True)
-    return goal
+    print(f'Copied {len(keys):,} recordings; {n_rows:,} objects including '
+        f'{n_speakers:,} speakers in {elapsed:.1f}s.', flush=True)
+    print('Reopening destination store...', flush=True)
+    return Store(path=root)
 
 
 def _check_audio_keys(keys, source):
@@ -211,39 +211,86 @@ def _check_audio_keys(keys, source):
             raise KeyError(f'Audio key not found: {key.hex()}')
 
 
-def _copy_audio(audio_key, source, goal, copied_speakers):
-    '''Copy all annotation rows for an audio and its linked speakers.'''
+def _copy_rows(audio_keys, source, goal):
+    '''Copy recordings in key order, then speakers, then the label index.
+    Speaker keys sort after all segment keys, and the label index is
+    written sorted, so every insert lands at the end of its database and
+    leaves full pages. Return the row and speaker counts.'''
+    label_keys, speaker_keys = [], set()
+    print('Copying recording rows...', flush=True)
+    for key in progressbar(audio_keys):
+        _copy_audio(key, source, goal, label_keys, speaker_keys)
+    print('Copying speakers and writing the label index...', flush=True)
+    _copy_speakers(sorted(speaker_keys), source, goal)
+    _write_label_index(label_keys, goal)
+    with goal.DB.env.begin() as txn:
+        n_rows = txn.stat(goal.DB.db['main'])['entries']
+    return n_rows, len(speaker_keys)
+
+
+def _copy_audio(audio_key, source, goal, label_keys, speaker_keys):
+    '''Write one recording's rows and speaker-audio links in one commit;
+    collect its label-index keys and speaker keys.'''
     audio_id = key_helper.key_to_audio_identifier(audio_key)
     keys = [audio_key]
     for class_name in ('Phrase', 'Word', 'Syllable', 'Phone'):
         keys.extend(source.DB.audio_id_to_child_keys(audio_id, class_name))
-    objects = _copy_rows(keys, source, goal)
-    speaker_keys = set()
-    for obj in objects:
-        key = getattr(obj, 'speaker_key', None)
-        if key is not None: speaker_keys.add(key)
-    missing = sorted(speaker_keys - copied_speakers)
-    _copy_rows(missing, source, goal)
-    copied_speakers.update(missing)
-    _copy_speaker_audio_links(objects[0], speaker_keys, source, goal)
-
-
-def _copy_speaker_audio_links(audio, speaker_keys, source, goal):
-    '''Copy existing source links for this recording.'''
-    for key in sorted(speaker_keys):
-        speaker = goal.load(key)
-        link = key_helper.speaker_audio_link(speaker, audio)
-        if source.DB.load(link, db_name='speaker_audio') is None:
-            continue
-        speaker.add_audio(audio)
-
-
-def _copy_rows(keys, source, goal):
-    '''Deserialize fresh objects so cached source relationships never leak.'''
-    objects = []
     values = source.DB.load_many(keys)
+    speaker_ids = _index_segments(keys, values, label_keys)
+    links = _source_links(speaker_ids, audio_id, source)
+    main, speaker_audio = goal.DB.db['main'], goal.DB.db['speaker_audio']
+    with goal.DB.env.begin(write=True) as txn:
+        for key, value in zip(keys, values):
+            txn.put(key, value, db=main)
+        for link in links:
+            txn.put(link, b'', db=speaker_audio)
+    for speaker_id in speaker_ids:
+        speaker_keys.add(key_helper.speaker_id_to_key(speaker_id))
+
+
+def _index_segments(keys, values, label_keys):
+    '''Append label-index keys of the segment rows; return speaker ids.'''
+    speaker_ids = set()
     for key, value in zip(keys, values, strict=True):
         if value is None: raise KeyError(f'linked key not found: {key.hex()}')
-        objects.append(value_key_to_instance(goal, value, key))
-    goal.save_many(objects)
-    return objects
+        if len(key) != key_helper.SEGMENT_LEN: continue
+        object_type = key_helper.key_to_object_type(key)
+        fields = struct_value.unpack_instance(object_type, value)
+        label_keys.append(key_helper.label_to_label_index_key(
+            fields['label'], object_type, key))
+        speaker_ids.add(fields['speaker_id'])
+    speaker_ids.discard(key_helper.EMPTY_ID)
+    return sorted(speaker_ids)
+
+
+def _source_links(speaker_ids, audio_id, source):
+    '''Speaker-audio links of this recording that exist in the source.'''
+    links = []
+    for speaker_id in speaker_ids:
+        links.append(key_helper.pack_speaker_audio_key(speaker_id, audio_id))
+    values = source.DB.load_many(links, db_name='speaker_audio')
+    return [link for link, value in zip(links, values) if value is not None]
+
+
+def _copy_speakers(keys, source, goal):
+    '''Write speaker rows in key order in one commit.'''
+    values = source.DB.load_many(keys)
+    main = goal.DB.db['main']
+    with goal.DB.env.begin(write=True) as txn:
+        for key, value in zip(keys, values, strict=True):
+            if value is None:
+                raise KeyError(f'linked key not found: {key.hex()}')
+            txn.put(key, value, db=main)
+
+
+def _write_label_index(label_keys, goal):
+    '''Sort the label-index keys and append them in one commit.'''
+    label_keys.sort()
+    items = ((key, b'') for key in label_keys)
+    with goal.DB.env.begin(write=True) as txn:
+        cursor = txn.cursor(db=goal.DB.db['label_segment'])
+        _, added = cursor.putmulti(items, append=True)
+        if added != len(label_keys):
+            message = f'label index wrote {added:,} of {len(label_keys):,} '
+            message += 'keys'
+            raise RuntimeError(message)
