@@ -132,6 +132,15 @@ def matches_speaker(speaker, keys=None, gender=None, age=None,
 ASSESSED_CONDITION = 'Duration flag assessed'
 
 
+def has_complete_phones(segment):
+    '''Return True when the phones tile the segment span without gaps.'''
+    phones = sorted(segment.phones, key=lambda phone: phone.start)
+    if not phones: return False
+    if phones[0].start != segment.start or phones[-1].end != segment.end:
+        return False
+    return all(a.end == b.start for a, b in zip(phones, phones[1:]))
+
+
 @dataclass(frozen=True)
 class TokenFilters:
     '''Validated segment token restrictions, applied in a fixed order.'''
@@ -145,6 +154,8 @@ class TokenFilters:
     include_only_within_range: bool = True
     exclude_timing_uncertain: bool = False
     exclude_overlap: bool = False
+    require_complete_phones: bool = False
+    exclude: tuple = ()
 
     def __post_init__(self):
         if self.type_label is not None and not isinstance(self.type_label, str):
@@ -159,18 +170,25 @@ class TokenFilters:
             raise ValueError('exclude_timing_uncertain must be a bool')
         if type(self.exclude_overlap) is not bool:
             raise ValueError('exclude_overlap must be a bool')
+        if type(self.require_complete_phones) is not bool:
+            raise ValueError('require_complete_phones must be a bool')
 
-    def apply(self, tokens, report, overlap_test=None):
+    def apply(self, tokens, report, overlap_test=None, neighbours=None):
         '''Record each active condition as a report stage; return survivors.
-        Order: label, speaker, gender, phone count, positive duration,
-        duration bounds, assessed and within_range flags, timing flag,
-        then overlap. overlap_test optionally checks one token for overlap.
+        Order: label, speaker, gender, phone count, complete phones,
+        positive duration, duration bounds, assessed and within_range
+        flags, timing flag, overlap, then the exclude conditions in order.
+        overlap_test optionally checks one token for overlap; neighbours
+        returns (previous, next) for a token, needed by exclude conditions.
         '''
         tokens = self._apply_identity(tokens, report)
         if self.min_phones is not None:
             tokens = filter_candidates(tokens, report,
                 f'At least {self.min_phones} phones',
                 lambda token: len(token.phones) >= self.min_phones)
+        if self.require_complete_phones:
+            tokens = filter_candidates(tokens, report,
+                'Phones cover the span', has_complete_phones)
         tokens = self._apply_duration(tokens, report)
         if self.exclude_timing_uncertain:
             tokens = filter_candidates(tokens, report,
@@ -181,6 +199,9 @@ class TokenFilters:
             tokens = filter_candidates(tokens, report,
                 'Exclude overlapping speech',
                 lambda token: not overlap_test(token))
+        for name, condition in self.exclude:
+            tokens = filter_candidates(tokens, report, name,
+                lambda token: not condition(token, *neighbours(token)))
         return tokens
 
     def _apply_identity(self, tokens, report):

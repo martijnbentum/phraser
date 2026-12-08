@@ -189,7 +189,7 @@ def build_word_lexicon(audios=None, store=None, min_tokens_per_type=None,
     max_retained_tokens_per_type=None, random_seed=0, min_duration_ms=100,
     max_duration_ms=1500, exclude_duration_outliers=True, speakers=None,
     gender=None, min_phones=None, exclude_timing_uncertain=True, verbose=True,
-    exclude_overlap=True):
+    exclude_overlap=True, require_complete_phones=False, exclude=None):
     '''Return a Lexicon of eligible word keys grouped by exact label.
     audios:                        recordings; None loads all audios from store
     store:                         open Store, needed when audios is None
@@ -205,6 +205,12 @@ def build_word_lexicon(audios=None, store=None, min_tokens_per_type=None,
     exclude_timing_uncertain:      exclude tokens with a recorded timing concern
     exclude_overlap:              exclude tokens overlapping other-speaker speech
     verbose:                      print loading time and periodic scan progress
+    require_complete_phones:      keep tokens whose phones tile the word span
+    exclude:                      {stage name: condition(word, previous,
+                                  next)}; True excludes the word. previous
+                                  and next are the adjacent words of the
+                                  speaker in the recording, across phrases,
+                                  from all words (None at the edges)
 
     Counts include all eligible tokens. Positive caps use uniform reservoir
     sampling without replacement; final keys and labels are sorted. Recordings
@@ -215,9 +221,11 @@ def build_word_lexicon(audios=None, store=None, min_tokens_per_type=None,
     Store's normal cache during loading.
     '''
     keys = selection.speaker_keys(speakers)
+    exclude = tuple((exclude or {}).items())
     filters = selection.TokenFilters(None, keys, gender, min_phones,
         min_duration_ms, max_duration_ms, exclude_duration_outliers,
-        exclude_timing_uncertain, exclude_overlap)
+        exclude_timing_uncertain, exclude_overlap, require_complete_phones,
+        exclude)
     return _build_lexicon(Word, 'words', filters, audios, store,
         min_tokens_per_type, max_retained_tokens_per_type, random_seed, verbose)
 
@@ -242,14 +250,14 @@ def build_syllable_lexicon(audios=None, store=None, min_tokens_per_type=None,
     max_retained_tokens_per_type=None, random_seed=0, min_duration_ms=None,
     max_duration_ms=None, exclude_duration_outliers=True, speakers=None,
     gender=None, min_phones=None, exclude_timing_uncertain=True, verbose=True,
-    exclude_overlap=True):
+    exclude_overlap=True, require_complete_phones=False):
     '''Build syllable entries; parameters follow build_word_lexicon.
-    Duration bounds are disabled by default.
+    Duration bounds are disabled by default. There is no exclude argument.
     '''
     keys = selection.speaker_keys(speakers)
     filters = selection.TokenFilters(None, keys, gender, min_phones,
         min_duration_ms, max_duration_ms, exclude_duration_outliers,
-        exclude_timing_uncertain, exclude_overlap)
+        exclude_timing_uncertain, exclude_overlap, require_complete_phones)
     return _build_lexicon(Syllable, 'syllables', filters, audios, store,
         min_tokens_per_type, max_retained_tokens_per_type, random_seed, verbose)
 
@@ -347,7 +355,33 @@ def _recording_tokens(audio, attribute, filters):
     report = SelectionReport(attribute[:-1] + ' tokens', len(tokens), None,
         selected_count=None, label_counts=label_counts)
     overlap_test = _AudioOverlap(audio) if filters.exclude_overlap else None
-    return filters.apply(tokens, report, overlap_test), report
+    neighbours = _SpeakerNeighbours(audio) if filters.exclude else None
+    return filters.apply(tokens, report, overlap_test, neighbours), report
+
+
+class _SpeakerNeighbours:
+    '''Previous and next word of the same speaker in one recording.
+    All words of the recording count, across phrases, in (start, end)
+    order; there are no breaks.
+    '''
+
+    def __init__(self, audio):
+        streams = {}
+        for word in selection.unique_items(audio.words):
+            streams.setdefault(word.speaker_key, []).append(word)
+        self.neighbours = {}
+        for words in streams.values():
+            words.sort(key=lambda word: (word.start, word.end))
+            self._add_stream(words)
+
+    def _add_stream(self, words):
+        previous = [None] + words[:-1]
+        following = words[1:] + [None]
+        for word, before, after in zip(words, previous, following):
+            self.neighbours[word.key] = (before, after)
+
+    def __call__(self, token):
+        return self.neighbours[token.key]
 
 
 class _AudioOverlap:

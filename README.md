@@ -778,6 +778,29 @@ with eligible tokens appear in the mapping. Iteration yields sorted labels;
 `len(lexicon)` counts types. The read-only `labels` and `counts` properties
 return fresh lists/dictionaries derived from the entries.
 
+`build_word_lexicon` and `build_syllable_lexicon` take
+`require_complete_phones=True` to keep only tokens whose phones tile the
+span (first phone at the start, last at the end, no gaps), reported as
+`Phones cover the span`. `build_word_lexicon` also takes `exclude`, a
+mapping of stage name to `condition(word, previous, next)`; True excludes
+the word. Each condition is a report stage after the built-in ones, in
+mapping order. `previous` and `next` are the adjacent words of the same
+speaker in the recording, across phrases and before any filtering, or
+None at the edges. Conditions are not stored in a saved Lexicon.
+`phraser.sampling.cgn.word_exclusions()` gives the CGN AWD conditions:
+
+```python
+from phraser.sampling import cgn
+
+lexicon = build_word_lexicon(store=store, require_complete_phones=True,
+    exclude=cgn.word_exclusions())
+```
+
+They exclude unusable labels (`!` prefix, star codes, several words, `_`,
+`xxx`/`ggg`, a leading or trailing dash), non-lexical labels (filled pauses,
+backchannels, markers) and words touching an unreliable word (`!`,
+`xxx`/`ggg`, `*x`, `*a`) with no gap on either side.
+
 `max_retained_tokens_per_type=None` retains all eligible keys by default.
 An integer cap retains a uniform random reservoir of at most that many keys
 per label; `0` builds counts-only entries. `Entry.total_count` and
