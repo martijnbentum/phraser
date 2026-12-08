@@ -157,6 +157,38 @@ class TestAuditStatus(AuditCase):
         report = self.audit(checks=['within_parent'])
         self.assertEqual(report.n_attention_errors, 1)
 
+    def inserted_case(self):
+        phrase, word, syllable, phones = self.make_tree(
+            phone_spans=[(0, 50), (50, 120)])
+        phrase.end = 200
+        syllable.end = 120
+        phones[-1].inserted_phone = True
+        for row in (phrase, syllable, phones[-1]): self.save_row(row)
+        return phrase, word, syllable, phones
+
+    def test_inserted_phone_crossing_is_explained(self):
+        self.inserted_case()
+        report = self.audit(checks=['within_parent'])
+        self.assertEqual(report.n_errors, 1)
+        self.assertEqual(report.n_attention_errors, 0)
+        finding = report.checks.within_parent.findings[0]
+        self.assertEqual(finding.explanation, 'inserted_phone')
+
+    def test_crossing_without_inserted_phone_or_past_phrase_stays_error(self):
+        phrase, _, _, phones = self.inserted_case()
+        phones[-1].inserted_phone = False
+        self.save_row(phones[-1])
+        report = self.audit(checks=['within_parent'])
+        self.assertEqual(report.n_attention_errors, 1)
+        phones[-1].inserted_phone = True
+        self.save_row(phones[-1])
+        phrase.end = 110
+        self.save_row(phrase)
+        report = self.audit(checks=['within_parent'])
+        statuses = {f.object_type: f.status
+            for f in report.checks.within_parent.findings}
+        self.assertEqual(statuses['Syllable'], 'needs_attention')
+
     def test_each_selected_check_matches_full_audit(self):
         from phraser.audit.report import _result_to_json
         from phraser.audit.selection import DEPENDENCIES

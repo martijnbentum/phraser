@@ -69,7 +69,20 @@ A small rule explains an owning Syllable's end crossing its Word when:
 This interprets stored review flags, rather than independently proving source
 provenance. It does not waive start overruns, malformed links, audio overruns
 or arbitrary flagged rows. `inserted_phone` alone is not a sharing exception.
-Cases outside this narrow rule remain `needs_attention`. Raw containment
+
+## Inserted-phone containment
+
+A second rule explains an owning Syllable's end crossing its Word with an
+inserted linking phone (CGN FON `-X` / `X-`, e.g. the `n` in "de interesses",
+a glide after "zo"). The importer keeps that phone's times, so it ends past
+its Word. The finding gets `explanation='inserted_phone'` when:
+
+- Every crossing child Phone carries `inserted_phone` and starts inside the
+  Word.
+- The Phones explain the Syllable end without an additional tail.
+- The Syllable ends within its Phrase and the Audio, and links agree.
+
+Cases outside these two rules remain `needs_attention`. Raw containment
 findings remain available, including the original excess in milliseconds.
 
 ## Deliberately deferred
