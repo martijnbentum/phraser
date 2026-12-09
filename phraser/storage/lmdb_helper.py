@@ -12,10 +12,12 @@ default_db_name = 'main'
 
 class DB:
     def __init__(self, path=locations.cgn_lmdb, map_size=1024**4,
-        db_names = ['main', 'speaker_audio', 'label_segment'], sync=True):
+        db_names = ['main', 'speaker_audio', 'label_segment'], sync=True,
+        read_only=False):
         self.path = path
         self.map_size = map_size
         self.sync = sync
+        self.read_only = read_only
         self.db_names = db_names
         self.max_dbs = len(db_names)
         self.open()
@@ -23,7 +25,7 @@ class DB:
     def open(self):
         self.close()
         env, db = open_lmdb(self.path, self.map_size, self.db_names,
-            self.max_dbs, sync=self.sync)
+            self.max_dbs, sync=self.sync, read_only=self.read_only)
         self.env = env
         self.db = db
 
@@ -416,17 +418,27 @@ class DB:
 
 
 def open_lmdb(path=locations.cgn_lmdb, map_size=1024**4,
-    db_names = ['main', 'speaker_audio'], max_dbs = 2, sync=True):
+    db_names = ['main', 'speaker_audio'], max_dbs = 2, sync=True,
+    read_only=False):
     '''
     env : lmdb.Environment or None
     path : str
     map_size : int
     sync : bool, False skips the disk flush at each commit (bulk builds)
+    read_only : bool, open an existing store without locking and without
+        any write transaction; writes raise lmdb.ReadonlyError. Safe for
+        several readers on several hosts while nothing writes the store
 
     lmdb.Environment    The LMDB environment ready for use.
     '''
 
     path = Path(path)
+    if read_only:
+        env = lmdb.open(str(path), map_size=map_size, max_dbs=max_dbs,
+            readonly=True, lock=False)
+        db = {name: env.open_db(name.encode(), create=False)
+            for name in db_names}
+        return env, db
     path.mkdir(parents=True, exist_ok=True)
     env = lmdb.open(str(path), map_size=map_size, max_dbs=max_dbs,
         sync=sync)

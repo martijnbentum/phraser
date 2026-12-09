@@ -58,14 +58,14 @@ class Store:
     """
 
     def __new__(cls, path=locations.cgn_lmdb, prepare_queries=True,
-        sync=True):
+        sync=True, read_only=False):
         '''Return the open store for path; a new instance otherwise.'''
         store = _OPEN_STORES.get(_path_key(path))
         if store is not None: return store
         return super().__new__(cls)
 
     def __init__(self, path=locations.cgn_lmdb, prepare_queries=True,
-        sync=True):
+        sync=True, read_only=False):
         '''Open the store for path, or reuse it when this process has it
         open (see __new__); never reloads an open store.
         path:              LMDB directory
@@ -77,13 +77,19 @@ class Store:
                            flushes once; for bulk builds into a new store,
                            which a machine crash mid-build can corrupt;
                            ignored on a reused store
+        read_only:         open an existing store without locking and
+                           without write transactions, for readers on
+                           several hosts of a store nothing writes; saves
+                           raise lmdb.ReadonlyError; ignored on a reused
+                           store
         '''
         if self._is_registered():
             if prepare_queries: self.prepare_queries()
             return
         t = time.time()
         self._path_key = _path_key(path)
-        self.DB = lmdb_helper.DB(path=self._path_key, sync=sync)
+        self.DB = lmdb_helper.DB(path=self._path_key, sync=sync,
+            read_only=read_only)
         _OPEN_STORES[self._path_key] = self
         self.closed = False
         self._cache = {}      # key:bytes → object
